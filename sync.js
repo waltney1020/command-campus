@@ -5,6 +5,31 @@
   var LS = 'cc_state_v1', OB = 'cc_outbox_v1', CFG = 'cc_sync_cfg_v1';
   var now = Date.now;
   function uid() { return Math.random().toString(36).slice(2, 10) + now().toString(36); }
+  var META = '__cc_meta__';
+  function realAgents(agents) { return (agents || []).filter(function (a) { return a && a.name !== META; }); }
+  function unpackMeta(p) {
+    if (!p) return p;
+    if (typeof p.agents === 'string') try { p.agents = JSON.parse(p.agents); } catch (e) { p.agents = []; }
+    p.agents = p.agents || [];
+    var meta = p.agents.filter(function (a) { return a && a.name === META; })[0];
+    p.agents = realAgents(p.agents);
+    if (meta) {
+      if (p.short_name == null && meta.short_name) p.short_name = meta.short_name;
+      if (p.idle_since == null && meta.idle_since != null) p.idle_since = meta.idle_since;
+    }
+    return p;
+  }
+  function projectToRow(p) {
+    var agents = realAgents(p.agents);
+    var meta = { name: META, status: 'idle' }, has = false;
+    if (p.short_name) { meta.short_name = String(p.short_name); has = true; }
+    if (p.idle_since != null) { meta.idle_since = p.idle_since; has = true; }
+    if (has) agents = agents.concat([meta]);
+    // Only known table columns — extra fields would 400 on PostgREST without a migration.
+    return { id: p.id, name: p.name, platform: p.platform, status: p.status, avatar: p.avatar,
+      agents: agents, sort: p.sort || 0, updated_at: p.updated_at,
+      status_mode: p.status_mode || 'manual', heartbeat_minutes: p.heartbeat_minutes == null ? 10 : p.heartbeat_minutes };
+  }
   var ago = function (m) { return now() - m * 60000; };
   var USAGE_DEFAULTS = [
     { id: 'codex', platform: 'codex', plan: '', used: '', limit: '', reset_date: '', note: '', url: 'https://chatgpt.com/settings/usage', updated_at: 0 },
@@ -21,6 +46,7 @@
       else if (!hit.url) hit.url = d.url;
     });
     (state.projects || []).forEach(function (p) {
+      unpackMeta(p);
       if (!p.status_mode) p.status_mode = 'manual';
       if (p.heartbeat_minutes == null || p.heartbeat_minutes === '') p.heartbeat_minutes = 10;
     });
@@ -90,7 +116,7 @@
       }, function () { return rq('POST', table + '?on_conflict=id', body, UP); });
     }
     function runOp(o) {
-      if (o.t === 'upP') return upsertIfNewer('projects', o.d);
+      if (o.t === 'upP') return upsertIfNewer('projects', o.d, projectToRow);
       if (o.t === 'upN') return upsertIfNewer('notes', o.d);
       if (o.t === 'upU') return upsertIfNewer('usage', o.d, usageToRow);
       if (o.t === 'delP') return rq('DELETE', 'projects?id=eq.' + encodeURIComponent(o.id));
@@ -132,8 +158,7 @@
         cfg.seeded = true; jset(CFG, cfg);
         if (!outbox.length) {
           rp.forEach(function (p) {
-            if (typeof p.agents === 'string') try { p.agents = JSON.parse(p.agents); } catch (e) { p.agents = []; }
-            p.agents = p.agents || [];
+            unpackMeta(p);
             if (!p.status_mode) p.status_mode = 'manual';
             if (p.heartbeat_minutes == null) p.heartbeat_minutes = 10;
           });
@@ -180,6 +205,7 @@
       notes: function (pid) { return state.notes.filter(function (n) { return n.project_id === pid; }).sort(function (a, b) { return a.created_at - b.created_at; }); },
       allNotes: function () { return state.notes; },
       project: function (id) { return state.projects.filter(function (p) { return p.id === id; })[0]; },
+      agentsOf: function (p) { return realAgents(p && p.agents); },
       get usageList() { return USAGE_DEFAULTS.map(function (d) { return state.usage.filter(function (u) { return u.id === d.id; })[0] || Object.assign({}, d); }); },
       usage: function (id) { return state.usage.filter(function (u) { return u.id === id; })[0]; },
       saveUsage: function (u) {

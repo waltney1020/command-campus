@@ -12,6 +12,11 @@ create table if not exists projects (
 );
 alter table projects add column if not exists status_mode text not null default 'manual';
 alter table projects add column if not exists heartbeat_minutes integer not null default 10;
+-- Optional, not applied yet: a short_name column. Until this runs, the app stores
+-- short_name and idle_since inside projects.agents as a {name:'__cc_meta__'} entry so
+-- sync keeps working with the current schema.
+-- alter table projects add column if not exists short_name text;
+
 
 create table if not exists notes (
   id text primary key,

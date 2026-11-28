@@ -238,16 +238,22 @@ function addBuilding(S, L, p, i) {
   setStatus(b, p, true);
 }
 function labelHTML(p) {
-  return '<img class="badge" src="assets/badge_' + p.platform + '.png" alt=""><b></b><i class="bdot s-' + p.status + '"></i><span class="cnt"' + (p.open ? '' : ' hidden') + '>' + (p.open || '') + '</span>';
+  return '<i class="c3-lead" aria-hidden="true"></i><span class="c3-pill"><img class="badge" src="assets/badge_' + p.platform + '.png" alt=""><b></b><i class="bdot s-' + p.status + '"></i><span class="cnt"' + (p.open ? '' : ' hidden') + '>' + (p.open || '') + '</span><span class="c3-tip"></span></span>';
 }
+function mapName(p) { return p.short || p.name || ''; }
 function setStatus(b, p, initial) {
   const el = b.label.element;
-  if (el.dataset.sig !== p.status + '|' + p.open + '|' + p.name + '|' + p.dark + '|' + p.dim) {
-    el.dataset.sig = p.status + '|' + p.open + '|' + p.name + '|' + p.dark + '|' + p.dim;
-    el.innerHTML = labelHTML(p); el.querySelector('b').textContent = p.name; el.title = p.name;
+  const short = mapName(p);
+  if (el.dataset.sig !== p.status + '|' + p.open + '|' + p.name + '|' + short + '|' + p.dark + '|' + p.dim) {
+    el.dataset.sig = p.status + '|' + p.open + '|' + p.name + '|' + short + '|' + p.dark + '|' + p.dim;
+    el.innerHTML = labelHTML(p);
+    el.querySelector('b').textContent = short;
+    const tip = el.querySelector('.c3-tip'); if (tip) tip.textContent = p.name || short;
+    el.title = p.name || short; el.setAttribute('aria-label', p.name || short);
     el.classList.toggle('dark', !!p.dark); el.classList.toggle('dim', !!p.dim);
   }
-  b.bang.element.classList.toggle('on', p.status === 'needs');
+  b.name = p.name; b.short = short;
+  b.bang.element.classList.toggle('on', p.status === 'needs' || p.status === 'needs_you');
   const changed = b.st !== p.status || b.dark !== !!p.dark;
   b.dark = !!p.dark; b.name = p.name;
   if (!changed) return false;
@@ -428,14 +434,52 @@ function flyTo(S, target, dist, phi, theta, dur, char) {
 }
 
 /* ---------- frame ---------- */
+function lblPri(b) { return b.st === 'needs' ? 0 : b.st === 'working' ? 1 : b.dark ? 3 : 2; }
+function hit(a, b, pad) { return a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad; }
+function setLead(b, lift, dx) {
+  const el = b.label.element, pill = el.querySelector('.c3-pill'), lead = el.querySelector('.c3-lead');
+  if (pill) pill.style.transform = 'translate(' + dx + 'px,' + (-lift) + 'px)';
+  if (!lead) return;
+  const len = Math.hypot(dx, lift);
+  if (len < 10) { lead.classList.remove('on'); lead.style.height = '0px'; return; }
+  lead.classList.add('on');
+  lead.style.height = len + 'px';
+  lead.style.transform = 'translate(-50%, -100%) rotate(' + Math.atan2(dx, lift) + 'rad)';
+}
 function tickLabels(S) {
   const dist = S.camera.position.distanceTo(S.controls.target);
-  const far = dist > 18 + S.R * 6 && !S.focus && !S.host.classList.contains('c3-follow');
-  S.host.classList.toggle('c3-far', far);
+  const farD = overviewDist(S.R) - 1, nearD = Math.max(12, overviewDist(S.R) * .55);
+  const zoom = THREE.MathUtils.clamp((farD - dist) / Math.max(.001, farD - nearD), 0, 1);
+  const follow = S.host.classList.contains('c3-follow');
+  S.host.classList.toggle('c3-far', zoom < .45 && !S.focus && !follow);
   for (const b of S.bs) {
-    // zoomed-out: keep names on working / needs-you, collapse idle and dark to a badge+dot
     const keep = b.st === 'working' || b.st === 'needs';
-    b.label.element.classList.toggle('compact', far && !keep);
+    const show = !follow && (keep || zoom > .12 || S.focus === b.id);
+    b.label.element.classList.toggle('compact', !show);
+    b.label.element.style.setProperty('--name-op', show ? (keep ? '1' : String(Math.min(1, (zoom - .12) / .35))) : '0');
+  }
+  if (follow) { for (const b of S.bs) setLead(b, 0, 0); return; }
+  const items = S.bs.map(b => {
+    setLead(b, 0, 0);
+    const pill = b.label.element.querySelector('.c3-pill') || b.label.element;
+    const r = pill.getBoundingClientRect();
+    return { b, r, pri: lblPri(b), lift: 0, dx: 0 };
+  }).filter(x => x.r.width && x.r.height);
+  items.sort((a, z) => a.pri - z.pri || a.b.i - z.b.i);
+  const placed = [], STEP = 18, MAX = 86, PAD = 3;
+  const box = (it, lift, dx) => ({ left: it.r.left + dx, right: it.r.right + dx, top: it.r.top - lift, bottom: it.r.bottom - lift });
+  const overlaps = (it, lift, dx) => placed.some(p => hit(box(it, lift, dx), p, PAD));
+  for (const it of items) {
+    let lift = 0, dx = 0;
+    while (overlaps(it, lift, dx) && lift < MAX) lift += STEP;
+    if (overlaps(it, lift, dx)) {
+      for (const cand of [14, -14, 28, -28, 0]) {
+        dx = cand; lift = 0;
+        while (overlaps(it, lift, dx) && lift < MAX) lift += STEP;
+        if (!overlaps(it, lift, dx)) break;
+      }
+    }
+    it.lift = lift; it.dx = dx; placed.push(box(it, lift, dx)); setLead(it.b, lift, dx);
   }
 }
 function frame(S, dt, noRender) {
@@ -488,6 +532,8 @@ const api = {
     const mark = () => { S.lastInput = S.t; };
     controls.addEventListener('start', () => { mark(); if (S.fly && S.fly.char) S.fly = null; });
     labels.domElement.addEventListener('wheel', mark, { passive: true });
+    labels.domElement.addEventListener('pointerover', e => { const lb = e.target.closest && e.target.closest('.c3-lbl'); if (lb) lb.classList.add('tip'); });
+    labels.domElement.addEventListener('pointerout', e => { const lb = e.target.closest && e.target.closest('.c3-lbl'); if (lb) lb.classList.remove('tip'); });
     // click a building (or its label) -> open its thread
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null;
     labels.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });

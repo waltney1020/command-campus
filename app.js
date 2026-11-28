@@ -17,6 +17,8 @@
   applyTheme();
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function agentsOf(p) { return (store.agentsOf ? store.agentsOf(p) : (p && p.agents) || []).slice(); }
+  function shortOf(p) { return (window.CCMap && CCMap.shortName(p.name, p.short_name, 12)) || (p.short_name || p.name || ''); }
   function rel(ms) {
     if (!ms) return 'never';
     var m = Math.max(0, Math.round((Date.now() - ms) / 60000));
@@ -82,7 +84,7 @@
       return '<button class="chip' + (filter === f ? ' on' : '') + '" data-filter="' + f + '">' + (f === 'all' ? 'All' : badge(f, 'tiny') + PLAT[f]) + '</button>';
     }).join('');
     var cards = shown.map(function (p) {
-      var ag = (p.agents || []).length, d = disp(p);
+      var ag = agentsOf(p).length, d = disp(p);
       return '<article class="card s-' + d.status + '" data-open="' + esc(p.id) + '">' +
         '<div class="art"><img src="assets/av_' + esc(p.avatar || 'golden') + '.jpg" alt="">' + badge(p.platform, 'corner') + '</div>' +
         '<div class="body"><h3>' + esc(p.name) + '</h3>' +
@@ -119,7 +121,7 @@
     return out || '<p class="empty">Paste what the agent said below, then hit Send.</p>';
   }
   function detailHTML(p) {
-    var ag = (p.agents || []), d = disp(p);
+    var ag = agentsOf(p), d = disp(p);
     var agents = '<div class="agent self"><img src="assets/av_' + esc(p.avatar) + '.jpg" alt=""><div><b>' + esc(p.name) + '</b><button class="status s-' + d.status + '" data-cycle="' + esc(p.id) + '"><i></i>' + STATUS[d.status] + '</button></div></div>' +
       ag.map(function (a, i) {
         return '<div class="agent"><span class="dot s-' + a.status + '"></span><div><b>' + esc(a.name) + '</b><button class="status sm s-' + a.status + '" data-agent="' + i + '"><i></i>' + STATUS[a.status] + '</button></div></div>';
@@ -183,7 +185,7 @@
     if (ord.rest.length) items += '<div class="cp-sep">Other agents</div>' + ord.rest.map(itemHTML).join('');
     var thread = '<p class="empty">Add a card to start a notes thread.</p>';
     if (p) {
-      var d = disp(p), ag = p.agents || [];
+      var d = disp(p), ag = agentsOf(p);
       thread = '<div class="cp-thead"><button class="btn ghost cp-back" data-back title="Back to list">‹</button>' +
         '<img class="cp-av" src="assets/av_' + esc(p.avatar || 'golden') + '.jpg" alt=""><h2>' + esc(p.name) + '</h2>' +
         '<button class="status s-' + d.status + '" data-cycle="' + esc(p.id) + '"><i></i>' + STATUS[d.status] + '</button>' +
@@ -284,7 +286,7 @@
     var now = Date.now();
     return store.projects.map(function (p) {
       var d = disp(p), since = d.beat ? CCMap.beatTime(d.beat) : (Number(p.idle_since) || Number(p.updated_at) || now);
-      return { id: p.id, name: p.name, platform: p.platform, status: d.status, open: openCount(p.id), dim: dimmed(p), dark: d.status === 'idle' && now - since > 864e5 };
+      return { id: p.id, name: p.name, short: shortOf(p), platform: p.platform, status: d.status, open: openCount(p.id), dim: dimmed(p), dark: d.status === 'idle' && now - since > 864e5 };
     });
   }
   function campus3dHTML() {
@@ -446,7 +448,7 @@
   /* ---------- modals ---------- */
   function closeModal() { $modal.classList.add('hidden'); $modal.innerHTML = ''; }
   function editModal(id) {
-    var p = id ? Object.assign({}, store.project(id)) : { id: '', name: '', platform: 'codex', status: 'idle', avatar: 'golden', agents: [], status_mode: 'manual', heartbeat_minutes: 10 };
+    var p = id ? Object.assign({}, store.project(id)) : { id: '', name: '', platform: 'codex', status: 'idle', avatar: 'golden', agents: [], status_mode: 'manual', heartbeat_minutes: 10, short_name: '' };
     if (p.status_mode == null) p.status_mode = 'manual';
     if (p.heartbeat_minutes == null) p.heartbeat_minutes = 10;
     var plats = Object.keys(PLAT).map(function (k) { return '<option value="' + k + '"' + (p.platform === k ? ' selected' : '') + '>' + PLAT[k] + '</option>'; }).join('');
@@ -454,15 +456,21 @@
     var sts = ORDER.map(function (k) { return '<option value="' + k + '"' + (p.status === k ? ' selected' : '') + '>' + STATUS[k] + '</option>'; }).join('');
     $modal.innerHTML = '<div class="sheet"><h2>' + (id ? 'Edit card' : 'Add card') + '</h2><form id="editform">' +
       '<label>Name<input name="name" required maxlength="60" value="' + esc(p.name) + '"></label>' +
+      '<label>Map name <span class="hint-inline">(optional, up to 12 characters on the 3D campus)</span><input name="short_name" maxlength="12" value="' + esc(p.short_name || '') + '" placeholder="" autocomplete="off"><span class="short-hint hint"></span></label>' +
       '<div class="row2"><label>Platform<select name="platform">' + plats + '</select></label><label>Status<select name="status">' + sts + '</select></label></div>' +
       '<label class="chk"><input type="checkbox" name="auto"' + (p.status_mode === 'auto' ? ' checked' : '') + '> Auto status from heartbeats</label>' +
       '<label>Idle after (minutes)<input name="heartbeat_minutes" type="number" min="1" max="1440" value="' + esc(p.heartbeat_minutes || 10) + '"></label>' +
-      '<label>Agents (optional, comma separated)<input name="agents" placeholder="Eng Builder, Eng Tester" value="' + esc((p.agents || []).map(function (a) { return a.name; }).join(', ')) + '"></label>' +
+      '<label>Agents (optional, comma separated)<input name="agents" placeholder="Eng Builder, Eng Tester" value="' + esc(agentsOf(p).map(function (a) { return a.name; }).join(', ')) + '"></label>' +
       '<label>Avatar</label><div class="avs">' + avs + '</div><input type="hidden" name="avatar" value="' + esc(p.avatar) + '">' +
       '<div class="actions">' + (id ? '<button type="button" class="btn danger" data-del>Delete</button><button type="button" class="btn ghost" data-openconnect>Connect</button>' : '') +
       '<span class="grow"></span><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn send">Save</button></div></form></div>';
     $modal.classList.remove('hidden');
     $modal.querySelector('[name=name]').focus();
+    (function bindShort() {
+      var f = document.getElementById('editform'), hint = f.querySelector('.short-hint');
+      function upd() { var auto = shortOf({ name: f.name.value, short_name: '' }); f.short_name.placeholder = auto ? 'Auto: ' + auto : 'Auto from the name'; hint.textContent = f.short_name.value.trim() ? 'On the map: ' + shortOf({ name: f.name.value, short_name: f.short_name.value }) : (auto ? 'On the map: ' + auto : ''); }
+      f.name.addEventListener('input', upd); f.short_name.addEventListener('input', upd); upd();
+    })();
     $modal.onclick = function (e) {
       var t = e.target;
       if (t === $modal || t.closest('[data-cancel]')) return closeModal();
@@ -472,9 +480,9 @@
       if (t.closest('[data-del]') && confirm('Delete "' + p.name + '" and all its notes?')) { store.deleteProject(id); closeModal(); location.hash = '#/'; render(true); }
     };
     document.getElementById('editform').onsubmit = function (e) {
-      e.preventDefault(); var f = e.target, old = p.agents || [];
+      e.preventDefault(); var f = e.target, old = agentsOf(p);
       var names = f.agents.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-      p.name = f.name.value.trim(); p.platform = f.platform.value; p.status = f.status.value; p.avatar = f.avatar.value;
+      p.name = f.name.value.trim(); p.short_name = (f.short_name.value || '').trim().slice(0, 12); p.platform = f.platform.value; p.status = f.status.value; p.avatar = f.avatar.value;
       p.status_mode = f.auto.checked ? 'auto' : 'manual';
       p.heartbeat_minutes = Math.max(1, parseInt(f.heartbeat_minutes.value, 10) || 10);
       p.agents = names.map(function (n) { var o = old.filter(function (a) { return a.name === n; })[0]; return o || { name: n, status: 'idle' }; });

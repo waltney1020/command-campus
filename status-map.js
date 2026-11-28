@@ -22,6 +22,30 @@
     toHeartbeatStatus: function (s) {
       return s === 'needs' ? 'needs_you' : (s === 'working' ? 'working' : 'idle');
     },
+    // Short map label, max 12 chars. A custom short_name wins; otherwise derive a clean abbreviation.
+    shortName: function (name, custom, max) {
+      max = max || 12;
+      if (custom && String(custom).trim()) {
+        var c = String(custom).trim();
+        return c.length <= max ? c : c.slice(0, max).replace(/[-\s]+$/, '');
+      }
+      name = String(name || '').replace(/\s+/g, ' ').trim();
+      if (!name) return '';
+      if (name.length <= max) return name;
+      var FILL = /^(the|a|an|of|and|for|to|team|group|project)$/i;
+      var ABBR = { engineering: 'Eng', engineer: 'Eng', operations: 'Ops', operation: 'Ops', checklist: 'Check', library: 'Lib', management: 'Mgmt', manager: 'Mgr', research: 'Rsch', review: 'Rev', department: 'Dept', documents: 'Docs', document: 'Doc', weekly: 'Wkly' };
+      var words = name.split(' ').filter(function (w) { return w && !FILL.test(w); }).map(function (w) { return ABBR[w.toLowerCase()] || w; });
+      var out = words.join(' ');
+      if (out.length <= max) return out;
+      while (out.length > max && words.length) {
+        var head = words.slice(0, -1).join(' ');
+        var room = max - head.length - (head ? 1 : 0);
+        if (room >= 3) { words[words.length - 1] = words[words.length - 1].slice(0, room); out = words.join(' '); break; }
+        words.pop(); out = words.join(' ');
+      }
+      if (out.length > max) out = out.slice(0, max);
+      return out.replace(/[-\s]+$/, '');
+    },
     latestByCard: function (beats) {
       var m = {};
       (beats || []).forEach(function (b) {
