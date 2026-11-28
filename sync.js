@@ -197,6 +197,11 @@
         if (!p.status_mode) p.status_mode = 'manual';
         if (p.heartbeat_minutes == null) p.heartbeat_minutes = 10;
         var i = state.projects.findIndex(function (x) { return x.id === p.id; });
+        var prev = i < 0 ? null : state.projects[i];
+        // idle_since starts when a card goes idle and is kept across unrelated edits (notes, rename)
+        if (p.status === 'idle') {
+          if (p.idle_since == null) p.idle_since = (prev && prev.status === 'idle' && prev.idle_since) ? prev.idle_since : p.updated_at;
+        } else p.idle_since = null;
         if (i < 0) { p.sort = (state.projects.reduce(function (m, x) { return Math.max(m, x.sort || 0); }, 0)) + 1; state.projects.push(p); } else state.projects[i] = p;
         q({ t: 'upP', d: p }); emit();
       },

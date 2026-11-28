@@ -33,7 +33,7 @@
     derive: function (card, lastBeat, now) {
       now = now || Date.now();
       if (!card || card.status_mode !== 'auto') {
-        var st = (card && card.status) || 'idle';
+        var st = Map.fromHeartbeatStatus((card && card.status) || 'idle');
         return { status: st, source: 'manual', color: COLORS[st] || 'red', beat: lastBeat || null, stale: false };
       }
       var n = Math.max(1, Number(card.heartbeat_minutes) || 10) * 60000;

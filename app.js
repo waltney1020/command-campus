@@ -8,8 +8,8 @@
   var filter = localStorage.getItem('cc_filter') || 'all';
   var lastSig = '';
   var usageTimer = null;
-  var THEMES = { current: 'Current', clean: 'Clean Pro', campus: 'Campus Map' };
-  var TORDER = ['current', 'clean', 'campus'];
+  var THEMES = { current: 'Current', clean: 'Clean Pro', campus: 'Campus Map', campus3d: 'Campus 3D' };
+  var TORDER = ['current', 'clean', 'campus', 'campus3d'];
   var selClean = null;
   function theme() { var t = null; try { t = localStorage.getItem('cc_theme'); } catch (e) {} return THEMES[t] ? t : 'current'; }
   function applyTheme() { document.documentElement.setAttribute('data-theme', theme()); }
@@ -153,25 +153,34 @@
         return '<span class="ub"><b>' + esc(PLAT[u.platform] || u.platform) + '</b><span class="bar ' + barTone(pct) + '"><i style="width:' + pct + '%"></i></span><em>' + Math.round(pct) + '%</em></span>';
       }).join('') + '</button>';
   }
+  var RANK = { working: 0, needs: 1, idle: 2 };
+  function cleanOrder() {
+    var all = store.projects.slice();
+    function cmp(a, b) { return (RANK[disp(a).status] - RANK[disp(b).status]) || ((a.sort || 0) - (b.sort || 0)); }
+    var grp = all.filter(function (x) { return filter === 'all' || x.platform === filter; }).sort(cmp);
+    var rest = filter === 'all' ? [] : all.filter(function (x) { return x.platform !== filter; }).sort(cmp);
+    return { grp: grp, rest: rest };
+  }
   function cleanSel() {
-    var all = store.projects;
     if (selClean && store.project(selClean)) return selClean;
-    var shown = all.filter(function (p) { return filter === 'all' || p.platform === filter; });
-    return (shown[0] || all[0] || {}).id || null;
+    var o = cleanOrder();
+    return (o.grp[0] || o.rest[0] || {}).id || null;
   }
   function cleanHTML() {
     var all = store.projects, c = counts(all), rid = route();
     if (rid) selClean = rid;
     var sel = cleanSel(), p = sel && store.project(sel);
-    var shown = all.filter(function (x) { return filter === 'all' || x.platform === filter; });
-    var items = shown.map(function (x) {
+    var ord = cleanOrder();
+    function itemHTML(x) {
       var d = disp(x);
       return '<div class="cp-item s-' + d.status + (x.id === sel ? ' sel' : '') + '" data-open="' + esc(x.id) + '" role="button" tabindex="0">' +
         '<img class="cp-av" src="assets/av_' + esc(x.avatar || 'golden') + '.jpg" alt="">' +
         '<div class="cp-nm"><b>' + esc(x.name) + '</b><button class="cps s-' + d.status + '" data-cycle="' + esc(x.id) + '" title="Tap to change status"><i></i>' + STATUS[d.status] + '</button></div>' +
         '<div class="cp-pl">' + badge(x.platform, 'cpb') + '<span class="ptag p-' + esc(x.platform) + '">' + esc(PLAT[x.platform] || x.platform) + '</span>' +
         (openCount(x.id) ? '<span class="cnt" title="Open notes">' + openCount(x.id) + '</span>' : '') + '</div></div>';
-    }).join('') || '<p class="empty">No agents here.</p>';
+    }
+    var items = ord.grp.map(itemHTML).join('') || '<p class="empty">No agents here.</p>';
+    if (ord.rest.length) items += '<div class="cp-sep">Other agents</div>' + ord.rest.map(itemHTML).join('');
     var thread = '<p class="empty">Add a card to start a notes thread.</p>';
     if (p) {
       var d = disp(p), ag = p.agents || [];
@@ -195,7 +204,7 @@
   }
 
   /* ---------- theme: Campus Map ---------- */
-  var SPOTS = [[35.5, 34], [52.5, 37], [76, 41], [18, 47], [29, 62], [46, 74], [84, 64], [68, 82]];
+  var SPOTS = [[37, 35], [52.5, 37], [76, 41], [18, 47], [29, 62], [46, 74], [84, 64], [68, 82]];
   var BSTAT = { working: 'g', idle: 'r', needs: 'a' };
   function bIndex(p) {
     var m = String(p.id).match(/(\d+)$/); if (m) return (+m[1]) % 4;
@@ -211,24 +220,142 @@
       '<div class="statrow"><button class="status sm s-' + d.status + '" data-cycle="' + esc(p.id) + '"><i></i>' + STATUS[d.status] + '</button>' +
       (p.status_mode === 'auto' ? '<span class="auto-tog on">Auto</span>' : '') + '</div></article>';
   }
+  var feed = [];
+  function bLayers(p, st, di, mir) {
+    var L = function (c) { return '<img class="L L-' + c + (BSTAT[st] === c ? ' on' : '') + '" src="assets/bld_' + di + '_' + c + '.webp" alt="" draggable="false">'; };
+    return L('r') + L('g') + L('a') + '<span class="sweep" style="-webkit-mask-image:url(assets/bld_' + di + '_g.webp);mask-image:url(assets/bld_' + di + '_g.webp)"></span>';
+  }
+  function campusStruct() { return JSON.stringify(store.projects.map(function (p) { return [p.id, p.name, p.platform]; })); }
+  function bdHTML(p, i) {
+    var d = disp(p), n = openCount(p.id), sp = SPOTS[i], di = 'abcd'.charAt(bIndex(p)), mir = sp[0] < 48;
+    return '<div class="bd b-' + di + (mir ? ' mir' : '') + ' s-' + d.status + (dimmed(p) ? ' dim' : '') + '" data-open="' + esc(p.id) + '" data-st="' + d.status + '" data-d="' + di + '" data-x="' + sp[0] + '" data-y="' + sp[1] + '" style="left:' + sp[0] + '%;top:' + sp[1] + '%;z-index:' + Math.round(sp[1] * 10) + '" title="' + esc(p.name) + ' · ' + STATUS[d.status] + '">' +
+      '<span class="glow"></span><div class="bd-sq"><div class="bd-mir">' + bLayers(p, d.status, di, mir) + '</div>' +
+      CCCampusFX.smokeHTML(di, mir) + '<span class="door" style="left:' + (mir ? 78 : 22) + '%;top:96%"><img src="assets/fx_flare_w.webp" alt="" draggable="false"></span>' +
+      '<img class="ring" src="assets/fx_flare_' + BSTAT[d.status] + '.webp" alt="" draggable="false"></div>' +
+      '<div class="bl">' + badge(p.platform, 'tiny') + '<b>' + esc(p.name) + '</b>' +
+      '<button class="bdot s-' + d.status + '" data-cycle="' + esc(p.id) + '" title="' + STATUS[d.status] + ' (tap to change)"><i></i></button>' +
+      '<span class="cnt" title="Open notes"' + (n ? '' : ' hidden') + '>' + n + '</span></div></div>';
+  }
+  window.CCFeedReset = function () { feed = []; var fe = document.querySelector('.cm-feed'); if (fe) fe.innerHTML = ''; };
+  function feedHTML() { return feed.slice(0, 4).map(function (f) { return '<div class="fi"><i class="fd s-' + f.st + '"></i><b>' + esc(f.name) + '</b> ' + esc(f.text) + '</div>'; }).join(''); }
   function campusHTML() {
     var all = store.projects, c = counts(all);
     var onMap = all.slice(0, SPOTS.length), extra = all.slice(SPOTS.length);
-    var bds = onMap.map(function (p, i) {
-      var d = disp(p), n = openCount(p.id), sp = SPOTS[i];
-      return '<div class="bd b-' + 'abcd'.charAt(bIndex(p)) + ' s-' + d.status + (dimmed(p) ? ' dim' : '') + '" data-open="' + esc(p.id) + '" style="left:' + sp[0] + '%;top:' + sp[1] + '%;z-index:' + Math.round(sp[1]) + '" title="' + esc(p.name) + ' · ' + STATUS[d.status] + '">' +
-        '<span class="glow"></span><img src="' + bImg(p, d.status) + '" alt="">' +
-        '<div class="bl">' + badge(p.platform, 'tiny') + '<b>' + esc(p.name) + '</b>' +
-        '<button class="bdot s-' + d.status + '" data-cycle="' + esc(p.id) + '" title="' + STATUS[d.status] + ' (tap to change)"><i></i></button>' +
-        (n ? '<span class="cnt" title="Open notes">' + n + '</span>' : '') + '</div></div>';
-    }).join('');
-    return '<div class="cm"><div class="cm-stage"><img class="cm-bgimg" src="assets/campus_bg.jpg" alt="">' +
+    var bds = onMap.map(bdHTML).join('');
+    return '<div class="cm"><div class="cm-stage" data-struct="' + esc(campusStruct()) + '">' +
+      '<div class="cm-cam"><img class="cm-bgimg l-bg" src="assets/campus_bg.jpg" alt="" draggable="false"><div class="cm-lamps l-mid"></div><div class="cm-fount l-mid"></div>' +
+      '<div class="cm-world l-mid">' + bds + '</div><div class="cm-ff l-mid"></div>' +
+      '<div class="cm-fogw l-fog"><div class="fogstrip"><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""></div>' +
+      '<div class="fogstrip f2"><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""></div></div></div>' +
       '<header class="cm-top"><div class="cm-l"><div class="brand"><h1>Command Campus</h1></div><div class="cm-chips">' + chipsHTML() + '</div></div>' +
       '<div class="cm-r"><div class="pills">' + pillsHTML(c) + '</div><div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '<button class="btn ghost" data-settings title="Settings">⚙<span class="lbl"> Settings</span></button></div></div></header>' +
-      '<div class="cm-bds">' + bds + '</div>' + usageStrip('cm-usage') +
+      usageStrip('cm-usage') + '<div class="cm-feed">' + feedHTML() + '</div>' +
       '<main class="cm-grid">' + (all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>') + '</main>' +
       '<footer class="cm-foot">' + syncPill() + '</footer></div>' +
       (extra.length ? '<section class="cm-annex"><h3>Annex · ' + extra.length + ' more</h3><div class="annex-row">' + extra.map(tileHTML).join('') + '</div></section>' : '') + '</div>';
+  }
+  /* in-place update so building animations keep running (no DOM rebuild) */
+  function campusPatch(stage) {
+    var all = store.projects, c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
+    $('.cm-chips').innerHTML = chipsHTML();
+    $('.cm-r .pills').innerHTML = pillsHTML(c);
+    $('.cm-foot').innerHTML = syncPill();
+    var u = $('.cm-usage'), t = document.createElement('div'); t.innerHTML = usageStrip('cm-usage'); u.parentNode.replaceChild(t.firstChild, u);
+    $('.cm-grid').innerHTML = all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>';
+    var ar = stage.parentNode.querySelector('.annex-row'); if (ar) ar.innerHTML = all.slice(SPOTS.length).map(tileHTML).join('');
+    all.slice(0, SPOTS.length).forEach(function (p) {
+      var el = stage.querySelector('.bd[data-open="' + p.id + '"]'); if (!el) return;
+      var d = disp(p), n = openCount(p.id);
+      if (CCCampus.setState(el, d.status)) {
+        feed.unshift({ st: d.status, name: p.name, text: '→ ' + STATUS[d.status] + (d.source === 'auto' ? ' · heartbeat' : ' · manual'), t: Date.now() });
+        feed = feed.slice(0, 6); var fe = stage.querySelector('.cm-feed'); if (fe) fe.innerHTML = feedHTML();
+        el.title = p.name + ' · ' + STATUS[d.status];
+        var dot = el.querySelector('.bdot'); dot.className = 'bdot s-' + d.status; dot.title = STATUS[d.status] + ' (tap to change)';
+      }
+      el.classList.toggle('dim', dimmed(p));
+      var cn = el.querySelector('.bl .cnt'); cn.textContent = n; cn.hidden = !n;
+    });
+  }
+  /* ---------- theme: Campus 3D (three.js; phones fall back to the 2D building tiles) ---------- */
+  var c3dPromise = null, c3dPrev = {};
+  function c3d() { return window.CC3D && window.CC3D.ready ? window.CC3D : null; }
+  function isPhone() { return !!(window.matchMedia && matchMedia('(max-width:800px)').matches); }
+  function c3dList() {
+    var now = Date.now();
+    return store.projects.map(function (p) {
+      var d = disp(p), since = d.beat ? CCMap.beatTime(d.beat) : (Number(p.idle_since) || Number(p.updated_at) || now);
+      return { id: p.id, name: p.name, platform: p.platform, status: d.status, open: openCount(p.id), dim: dimmed(p), dark: d.status === 'idle' && now - since > 864e5 };
+    });
+  }
+  function campus3dHTML() {
+    var all = store.projects, c = counts(all);
+    return '<div class="cm c3"><div class="cm-stage" data-struct="' + esc(campusStruct()) + '">' +
+      '<div class="cm-cam"><div class="c3-host"></div></div>' +
+      '<header class="cm-top"><div class="cm-l"><div class="brand"><h1>Command Campus</h1></div><div class="cm-chips">' + chipsHTML() + '</div></div>' +
+      '<div class="cm-r"><div class="pills">' + pillsHTML(c) + '</div><div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '<button class="btn ghost" data-settings title="Settings">⚙<span class="lbl"> Settings</span></button></div></div></header>' +
+      usageStrip('cm-usage') + '<div class="cm-feed">' + feedHTML() + '</div>' +
+      '<main class="cm-grid">' + (all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>') + '</main>' +
+      '<footer class="cm-foot">' + syncPill() + '</footer></div></div>';
+  }
+  function c3dMount(stage, focusId) {
+    if (isPhone()) return;
+    var host = stage.querySelector('.c3-host');
+    c3dPromise = c3dPromise || import('./campus3d.js');
+    c3dPromise.then(function (m) {
+      var E = m.default; if (!host.isConnected) return;
+      E.onPick = function (id) { location.hash = '#/p/' + encodeURIComponent(id); };
+      var list = c3dList(); c3dPrev = {}; list.forEach(function (x) { c3dPrev[x.id] = x.status; });
+      E.mount(host, list, { manual: !!window.CC3D_MANUAL }).then(function (ok) {
+        if (!ok) { stage.parentNode.classList.add('c3-fail'); return; }
+        var id = route(); if (id) E.focusProject(id);
+      });
+    }, function () { stage.parentNode.classList.add('c3-fail'); });
+  }
+  function campus3dPatch(stage) {
+    var all = store.projects, c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
+    $('.cm-chips').innerHTML = chipsHTML(); $('.cm-r .pills').innerHTML = pillsHTML(c); $('.cm-foot').innerHTML = syncPill();
+    var u = $('.cm-usage'), t = document.createElement('div'); t.innerHTML = usageStrip('cm-usage'); u.parentNode.replaceChild(t.firstChild, u);
+    $('.cm-grid').innerHTML = all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>';
+    var list = c3dList(), E = c3d();
+    list.forEach(function (x) {
+      if (c3dPrev[x.id] && c3dPrev[x.id] !== x.status) {
+        var p = store.project(x.id), d = disp(p);
+        feed.unshift({ st: x.status, name: x.name, text: '→ ' + STATUS[x.status] + (d.source === 'auto' ? ' · heartbeat' : ' · manual'), t: Date.now() });
+      }
+      c3dPrev[x.id] = x.status;
+    });
+    feed = feed.slice(0, 6); var fe = stage.querySelector('.cm-feed'); if (fe) fe.innerHTML = feedHTML();
+    if (E) E.sync(list);
+  }
+  function campusThread(p, force, atBottom, prevTop) {
+    var host = $app.querySelector('.cm'), sh = host && host.querySelector('.cm-thread');
+    if (!host) return;
+    if (!p) {
+      if (sh && !sh.classList.contains('closing')) { sh.classList.add('closing'); setTimeout(function () { if (sh.parentNode) sh.remove(); }, 320); }
+      if (sh) { if (theme() === 'campus3d') { if (c3d()) c3d().focusProject(null); } else CCCampus.focus(null); }
+      return;
+    }
+    var d = disp(p);
+    var head = '<button class="ct-x" data-back title="Back to campus (Esc)">‹</button><img class="ct-av" src="assets/av_' + esc(p.avatar) + '.jpg" alt="">' +
+      '<div class="ct-who"><b>' + esc(p.name) + '</b><span>' + esc(PLAT[p.platform] || p.platform) + ' · ' + openCount(p.id) + ' open</span></div>' +
+      '<button class="status sm s-' + d.status + '" data-cycle="' + esc(p.id) + '"><i></i>' + STATUS[d.status] + '</button>' +
+      '<button class="auto-tog' + (p.status_mode === 'auto' ? ' on' : '') + '" data-auto="' + esc(p.id) + '">' + (p.status_mode === 'auto' ? 'Auto' : 'Manual') + '</button>';
+    var fresh = !sh || sh.dataset.id !== p.id || sh.classList.contains('closing');
+    if (fresh) {
+      if (sh) sh.remove();
+      sh = document.createElement('aside'); sh.className = 'cm-thread'; sh.dataset.id = p.id;
+      sh.innerHTML = '<div class="ct-phone"><header class="ct-head"></header><div class="thread" id="thread"></div>' +
+        '<form class="composer" id="composer"><textarea id="msg" rows="1" placeholder="Paste agent update…"></textarea>' +
+        '<button type="button" class="btn ghost" data-paste>Paste</button><button type="submit" class="btn send">Send</button></form></div>';
+      host.appendChild(sh);
+      if (theme() === 'campus3d') { if (c3d()) c3d().focusProject(p.id); }
+      else { var el = host.querySelector('.bd[data-open="' + p.id + '"]'); if (el) CCCampus.focus([parseFloat(el.dataset.x), parseFloat(el.dataset.y) - 9], 1.85, 0.33); }
+    }
+    sh.querySelector('.ct-head').innerHTML = head;
+    var t = sh.querySelector('#thread'), html = threadHTML(p);
+    if (t.innerHTML !== html) t.innerHTML = html;
+    if (fresh || force || atBottom) t.scrollTop = t.scrollHeight; else t.scrollTop = prevTop;
+    if (fresh) { var m = sh.querySelector('#msg'); setTimeout(function () { m.focus({ preventScroll: true }); }, 450); }
   }
   function usageModal() {
     $modal.innerHTML = '<div class="sheet wide">' + usageHTML() + '<div class="actions"><span class="grow"></span><button type="button" class="btn send" data-cancel>Close</button></div></div>';
@@ -249,9 +376,25 @@
     var th = document.getElementById('thread'), atBottom = !th || th.scrollHeight - th.scrollTop - th.clientHeight < 80;
     var prevTop = th ? th.scrollTop : 0;
     if (id && !p) { location.hash = '#/'; return; }
+    // Campus (desktop): a project's notes open as a phone-style thread over the live scene, camera flies to its building
+    var isCampus = th0 === 'campus' || th0 === 'campus3d';
+    var campusWide = isCampus && !isPhone();
+    if (isCampus && (!p || campusWide)) {
+      var stg = $app.querySelector('.cm-stage'), is3 = th0 === 'campus3d';
+      if (stg && stg.dataset.struct === campusStruct() && !!stg.parentNode.classList.contains('c3') === is3) { if (is3) campus3dPatch(stg); else campusPatch(stg); }
+      else {
+        CCCampus.unmount(); if (window.CC3D) window.CC3D.unmount();
+        $app.className = 'view-campus t-' + th0; $app.innerHTML = is3 ? campus3dHTML() : campusHTML();
+        if (is3) c3dMount($app.querySelector('.cm-stage')); else CCCampus.mount($app.querySelector('.cm-stage'));
+      }
+      campusThread(p, force, atBottom, prevTop);
+      return;
+    }
+    CCCampus.unmount(); if (window.CC3D) window.CC3D.unmount();
     var hasThread = !!p || th0 === 'clean';
     $app.className = (th0 === 'clean' ? 'view-clean' : p ? 'view-detail' : th0 === 'campus' ? 'view-campus' : 'view-board') + (th0 === 'clean' && id ? ' cl-open' : '') + ' t-' + th0;
     $app.innerHTML = th0 === 'clean' ? cleanHTML() : p ? detailHTML(p) : th0 === 'campus' ? campusHTML() : boardHTML();
+    if (th0 === 'campus' && !p) CCCampus.mount($app.querySelector('.cm-stage'));
     if (hasThread) {
       var m = document.getElementById('msg'); if (m) { m.value = draft; autosize(m); if (hadFocus) m.focus(); }
       var t = document.getElementById('thread');
@@ -458,6 +601,7 @@
   });
   document.addEventListener('submit', function (e) { if (e.target.id === 'composer') { e.preventDefault(); sendNote(); } });
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && (theme() === 'campus' || theme() === 'campus3d') && route() && document.querySelector('.cm-thread') && $modal.classList.contains('hidden')) { location.hash = '#/'; return; }
     if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); sendNote(); }
     if (e.key === 'Escape') closeModal();
     if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('cp-item')) location.hash = '#/p/' + encodeURIComponent(e.target.dataset.open);
