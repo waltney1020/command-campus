@@ -30,7 +30,9 @@ function ringCells(r) {
   for (let j = r - 1; j > -r; j--) c.push([-r, j]);
   return c;
 }
-const LOTS = [].concat(ringCells(1), ringCells(2), ringCells(3));
+// Lot order = prominence: inner ring first, and inside a ring the lots facing the opening camera (+x,+z) come first,
+// so rank 1 (most recent) takes the front-and-center lot and the oldest chat lands at the back or the outer ring.
+const LOTS = [1, 2, 3].flatMap(r => ringCells(r).map((c, k) => ({ c, k })).sort((a, z) => ((z.c[0] + z.c[1]) - (a.c[0] + a.c[1])) || (a.k - z.k)).map(o => o.c));
 function lotFront(c) { const [i, j] = c; return Math.abs(i) >= Math.abs(j) ? [-Math.sign(i), 0] : [0, -Math.sign(j)]; }
 
 /* ---------- small helpers ---------- */
@@ -209,7 +211,7 @@ function windowMat(src, pack) {
 }
 function addBuilding(S, L, p, i) {
   const lot = LOTS[i], f = lotFront(lot), cx = lot[0] * P, cz = lot[1] * P;
-  const src = G.blds[i % G.blds.length], root = src.g.scene.clone(true);
+  const src = G.blds[(p.bi != null ? p.bi : i) % G.blds.length], root = src.g.scene.clone(true);
   const mats = [];
   root.traverse(o => { if (o.isMesh) { o.material = windowMat(o.material, src.pack); mats.push(o.material); o.castShadow = o.receiveShadow = true; } });
   const grp = new THREE.Group(); const sq = new THREE.Group(); sq.add(root); grp.add(sq);
@@ -386,6 +388,12 @@ function tickBuildings(S, dt) {
     bm.color.copy(col).multiplyScalar(bi); cm.color.copy(col).multiplyScalar(.4 + bi * 1.6); b.beacon.scale.setScalar(1 + bi * .9);
     // power-up bounce + ground ring
     if (b.bounce > 0) { b.bounce = Math.max(0, b.bounce - dt * 1.6); const x = 1 - b.bounce; b.sq.scale.set(1 + .05 * Math.sin(x * 9) * b.bounce, 1 - .07 * Math.sin(x * 9) * b.bounce, 1 + .05 * Math.sin(x * 9) * b.bounce); }
+    if (b.rise != null) {   // re-ranked building: rises into its new lot
+      b.rise = Math.min(1, b.rise + dt / 1.1); const e = 1 - Math.pow(1 - b.rise, 3);
+      b.sq.scale.set(1, Math.max(.001, e), 1); b.label.element.style.opacity = String(Math.max(0, (b.rise - .5) * 2));
+      b.bang.element.style.opacity = b.label.element.style.opacity;
+      if (b.rise >= 1) { b.rise = null; b.sq.scale.set(1, 1, 1); b.label.element.style.opacity = ''; b.bang.element.style.opacity = ''; }
+    }
     if (b.ringT != null) { b.ringT += dt; const r = b.ringT / 1.3; if (r >= 1) { b.ringT = null; b.ring.material.opacity = 0; } else { b.ring.scale.setScalar(1 + r * 2.6); b.ring.material.opacity = (1 - r) * .9; b.ring.material.color.copy(col); } }
   }
 }
@@ -563,8 +571,13 @@ const api = {
   // live data: [{id,name,platform,status,open,dark,dim}] -> returns ids whose status changed
   sync(list) {
     if (!S) return [];
-    const struct = list.map(p => p.id).join('|');
-    if (struct !== S.list.map(p => p.id).join('|')) { const R0 = S.R; buildLayout(S, list); ensureChars(S); if (S.R !== R0 && !S.focus) api.focusProject(null); for (const c of S.chars) { c.state = 'idle'; c.dwell = rnd(.2, 1); c.target = null; c.inside = null; setOpacity(c, 1); c.pos.copy(S.graph.nodes[pick(S.graph.keys)]); } }
+    const struct = list.map(p => p.id).join('|'), prevIds = S.list.map(p => p.id);
+    if (struct !== prevIds.join('|')) {
+      const sameSet = prevIds.length === list.length && list.every(p => prevIds.includes(p.id));
+      const prevLot = {}; prevIds.forEach((id, i) => { prevLot[id] = i; });
+      const R0 = S.R; buildLayout(S, list);
+      if (sameSet) list.forEach((p, i) => { const b = S.byId[p.id]; if (b && prevLot[p.id] !== i) { b.rise = 0; b.sq.scale.set(1, .001, 1); b.label.element.style.opacity = '0'; b.bang.element.style.opacity = '0'; } });
+      S.reorders = (S.reorders || 0) + (sameSet ? 1 : 0); ensureChars(S); if (S.R !== R0 && !S.focus) api.focusProject(null); for (const c of S.chars) { c.state = 'idle'; c.dwell = rnd(.2, 1); c.target = null; c.inside = null; setOpacity(c, 1); c.pos.copy(S.graph.nodes[pick(S.graph.keys)]); } }
     S.list = list;
     const changed = [];
     list.forEach(p => { const b = S.byId[p.id]; if (b && setStatus(b, p)) changed.push(p.id); });
@@ -589,7 +602,7 @@ const api = {
     if (!S) return null;
     const p = S.perf.slice().sort((a, b) => a - b);
     return { chars: S.chars.map(c => ({ i: c.i, s: c.state, t: c.target, x: +c.pos.x.toFixed(2), z: +c.pos.z.toFixed(2), op: c.op })),
-      bs: S.bs.map(b => [b.id, b.st, b.occ, b.inc, b.dark]), R: S.R, lots: S.bs.length,
+      bs: S.bs.map(b => [b.id, b.st, b.occ, b.inc, b.dark]), reorders: S.reorders || 0, rising: S.bs.filter(b => b.rise != null).length, R: S.R, lots: S.bs.length,
       info: { calls: S.renderer.info.render.calls, tris: S.renderer.info.render.triangles, geos: S.renderer.info.memory.geometries, tex: S.renderer.info.memory.textures },
       cpuMs: p.length ? { p50: +p[Math.floor(p.length / 2)].toFixed(2), p95: +p[Math.floor(p.length * .95)].toFixed(2) } : null };
   },

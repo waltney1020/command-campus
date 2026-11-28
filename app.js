@@ -6,7 +6,7 @@
   var PLAT = { codex: 'Codex', grok: 'Grok', claude: 'Claude' };
   var AVATARS = { golden: 'Golden', polyclone: 'Lavender', james: 'Hoodie', bmo: 'Robot', oplockin: 'Hooded', eng: 'Team', studio: 'Artist', life: 'Helper' };
   var filter = localStorage.getItem('cc_filter') || 'all';
-  var lastSig = '';
+  var lastSig = '', swapT = null, swapNow = false;
   var usageTimer = null;
   var THEMES = { current: 'Current', clean: 'Clean Pro', campus: 'Campus Map', campus3d: 'Campus 3D' };
   var TORDER = ['current', 'clean', 'campus', 'campus3d'];
@@ -79,11 +79,13 @@
   function boardHTML() {
     var all = store.projects, c = { working: 0, idle: 0, needs: 0 };
     all.forEach(function (p) { var s = disp(p).status; c[s] = (c[s] || 0) + 1; });
-    var shown = all.filter(function (p) { return filter === 'all' || p.platform === filter; });
+    var rk = rankedItems().filter(function (x) { return matchesFilter(x.card); });
+    var shown = rk.filter(function (x) { return !x.stale; }).map(function (x) { return x.card; });
+    var olderL = rk.filter(function (x) { return x.stale; }).map(function (x) { return x.card; });
     var chips = ['all', 'codex', 'grok', 'claude'].map(function (f) {
       return '<button class="chip' + (filter === f ? ' on' : '') + '" data-filter="' + f + '">' + (f === 'all' ? 'All' : badge(f, 'tiny') + PLAT[f]) + '</button>';
     }).join('');
-    var cards = shown.map(function (p) {
+    function cardHTML(p) {
       var ag = agentsOf(p).length, d = disp(p);
       return '<article class="card s-' + d.status + '" data-open="' + esc(p.id) + '">' +
         '<div class="art"><img src="assets/av_' + esc(p.avatar || 'golden') + '.jpg" alt="">' + badge(p.platform, 'corner') + '</div>' +
@@ -97,12 +99,14 @@
         (p.status_mode === 'auto' && d.stale ? '<div class="meta dim">No heartbeat in ' + (p.heartbeat_minutes || 10) + 'm</div>' : '') +
         '</div><button class="edit" data-edit="' + esc(p.id) + '" title="Edit">✎</button>' +
         '<button class="connect" data-connect="' + esc(p.id) + '" title="Connect heartbeat">⌁</button></article>';
-    }).join('');
+    }
+    var cards = shown.map(cardHTML).join('');
+    var olderHTML = olderL.length ? '<section class="older"><button type="button" class="older-tog" data-older aria-expanded="' + olderOpen + '">Older · ' + olderL.length + ' <span>' + (olderOpen ? '▾' : '▸') + '</span></button>' + (olderOpen ? '<main class="grid older-grid">' + olderL.map(cardHTML).join('') + '</main>' : '') + '</section>' : '';
     return '<header class="top"><div class="brand"><span class="logo">C</span><h1>Command Campus</h1></div>' +
       '<div class="pills"><span class="pill g"><i></i>' + c.working + ' Working</span><span class="pill r"><i></i>' + c.idle + ' Idle</span><span class="pill a"><i></i>' + c.needs + ' Need you</span></div>' +
       '<div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '<button class="btn ghost" data-settings>⚙ Settings</button></div></header>' +
       '<div class="filters">' + chips + '</div>' +
-      '<main class="grid">' + (cards || '<p class="empty">No cards here. Tap + Add.</p>') + '</main>' +
+      '<main class="grid">' + (cards || '<p class="empty">No recent cards here.' + (olderL.length ? '' : ' Tap + Add.') + '</p>') + '</main>' + olderHTML +
       usageHTML() +
       '<footer class="foot">' + syncPill() + '</footer>';
   }
@@ -155,18 +159,40 @@
         return '<span class="ub"><b>' + esc(PLAT[u.platform] || u.platform) + '</b><span class="bar ' + barTone(pct) + '"><i style="width:' + pct + '%"></i></span><em>' + Math.round(pct) + '%</em></span>';
       }).join('') + '</button>';
   }
-  var RANK = { working: 0, needs: 1, idle: 2 };
+  /* ---------- recency ranking (all themes) ---------- */
+  var STALE_MS = 7 * 864e5, RERANK_MS = 3 * 60 * 1000, campusSnap = null, olderOpen = false;
+  function noteAt(id) { var m = 0; store.notes(id).forEach(function (n) { m = Math.max(m, Number(n.created_at) || 0, Number(n.done_at) || 0); }); return m; }
+  function rankedItems() {
+    return CCMap.rank(store.projects, { now: Date.now(), staleMs: STALE_MS, disp: disp, noteAt: noteAt, beatAt: function (id) { return CCMap.beatTime(store.latestBeat(id)); } });
+  }
+  function matchesFilter(x) { return filter === 'all' || x.platform === filter; }
+  /* Campus 2D/3D: lots follow a snapshot of the ranking, refreshed on load, after the first sync, when cards are
+     added or removed, and at most every few minutes, so buildings never shuffle constantly. */
+  function campusProjects(force) {
+    var ids = store.projects.map(function (p) { return p.id; }).sort().join('|'), now = Date.now();
+    var cap = window.CC_RERANK_MS || RERANK_MS, synced = !!(store.info && store.info.ok);
+    var hold = !!route() && campusSnap && campusSnap.set === ids;      // don't shuffle while a thread is open
+    if (!campusSnap || force || campusSnap.set !== ids || (!hold && (now - campusSnap.t >= cap || (synced && !campusSnap.synced)))) {
+      campusSnap = { set: ids, t: now, synced: synced, order: rankedItems().map(function (x) { return x.card.id; }) };
+    }
+    return campusSnap.order.map(function (id) { return store.project(id); }).filter(Boolean);
+  }
+  window.CCRank = {
+    live: function () { return rankedItems().map(function (x) { return { id: x.card.id, status: x.status, at: x.at, stale: x.stale }; }); },
+    campus: function () { return campusProjects().map(function (p) { return p.id; }); },
+    force: function () { campusProjects(true); render(true); }
+  };
   function cleanOrder() {
-    var all = store.projects.slice();
-    function cmp(a, b) { return (RANK[disp(a).status] - RANK[disp(b).status]) || ((a.sort || 0) - (b.sort || 0)); }
-    var grp = all.filter(function (x) { return filter === 'all' || x.platform === filter; }).sort(cmp);
-    var rest = filter === 'all' ? [] : all.filter(function (x) { return x.platform !== filter; }).sort(cmp);
-    return { grp: grp, rest: rest };
+    var items = rankedItems();
+    var grp = items.filter(function (x) { return matchesFilter(x.card) && !x.stale; }).map(function (x) { return x.card; });
+    var rest = filter === 'all' ? [] : items.filter(function (x) { return !matchesFilter(x.card) && !x.stale; }).map(function (x) { return x.card; });
+    var older = items.filter(function (x) { return x.stale; }).map(function (x) { return x.card; });
+    return { grp: grp, rest: rest, older: older };
   }
   function cleanSel() {
     if (selClean && store.project(selClean)) return selClean;
     var o = cleanOrder();
-    return (o.grp[0] || o.rest[0] || {}).id || null;
+    return (o.grp[0] || o.rest[0] || o.older[0] || {}).id || null;
   }
   function cleanHTML() {
     var all = store.projects, c = counts(all), rid = route();
@@ -183,6 +209,10 @@
     }
     var items = ord.grp.map(itemHTML).join('') || '<p class="empty">No agents here.</p>';
     if (ord.rest.length) items += '<div class="cp-sep">Other agents</div>' + ord.rest.map(itemHTML).join('');
+    if (ord.older.length) {
+      var oo = olderOpen || ord.older.some(function (x) { return x.id === sel; });
+      items += '<button type="button" class="older-tog" data-older aria-expanded="' + oo + '">Older · ' + ord.older.length + ' <span>' + (oo ? '▾' : '▸') + '</span></button>' + (oo ? ord.older.map(itemHTML).join('') : '');
+    }
     var thread = '<p class="empty">Add a card to start a notes thread.</p>';
     if (p) {
       var d = disp(p), ag = agentsOf(p);
@@ -227,7 +257,12 @@
     var L = function (c) { return '<img class="L L-' + c + (BSTAT[st] === c ? ' on' : '') + '" src="assets/bld_' + di + '_' + c + '.webp" alt="" draggable="false">'; };
     return L('r') + L('g') + L('a') + '<span class="sweep" style="-webkit-mask-image:url(assets/bld_' + di + '_g.webp);mask-image:url(assets/bld_' + di + '_g.webp)"></span>';
   }
-  function campusStruct() { return JSON.stringify(store.projects.map(function (p) { return [p.id, p.name, p.platform]; })); }
+  function campusStruct(is3) {
+    var l = campusProjects().map(function (p) { return [p.id, p.name, p.platform]; });
+    if (is3) l.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });   // 3D re-slots buildings in place, so order is not structural
+    return JSON.stringify(l);
+  }
+  function campusSet() { return store.projects.map(function (p) { return p.id + '|' + p.name + '|' + p.platform; }).sort().join('\n'); }
   function bdHTML(p, i) {
     var d = disp(p), n = openCount(p.id), sp = SPOTS[i], di = 'abcd'.charAt(bIndex(p)), mir = sp[0] < 48;
     return '<div class="bd b-' + di + (mir ? ' mir' : '') + ' s-' + d.status + (dimmed(p) ? ' dim' : '') + '" data-open="' + esc(p.id) + '" data-st="' + d.status + '" data-d="' + di + '" data-x="' + sp[0] + '" data-y="' + sp[1] + '" style="left:' + sp[0] + '%;top:' + sp[1] + '%;z-index:' + Math.round(sp[1] * 10) + '" title="' + esc(p.name) + ' · ' + STATUS[d.status] + '">' +
@@ -241,10 +276,10 @@
   window.CCFeedReset = function () { feed = []; var fe = document.querySelector('.cm-feed'); if (fe) fe.innerHTML = ''; };
   function feedHTML() { return feed.slice(0, 4).map(function (f) { return '<div class="fi"><i class="fd s-' + f.st + '"></i><b>' + esc(f.name) + '</b> ' + esc(f.text) + '</div>'; }).join(''); }
   function campusHTML() {
-    var all = store.projects, c = counts(all);
-    var onMap = all.slice(0, SPOTS.length), extra = all.slice(SPOTS.length);
+    var all = rankedItems().map(function (x) { return x.card; }), c = counts(all), camp = campusProjects();
+    var onMap = camp.slice(0, SPOTS.length), extra = camp.slice(SPOTS.length);
     var bds = onMap.map(bdHTML).join('');
-    return '<div class="cm"><div class="cm-stage" data-struct="' + esc(campusStruct()) + '">' +
+    return '<div class="cm"><div class="cm-stage" data-struct="' + esc(campusStruct(false)) + '" data-set="' + esc(campusSet()) + '">' +
       '<div class="cm-cam"><img class="cm-bgimg l-bg" src="assets/campus_bg.jpg" alt="" draggable="false"><div class="cm-lamps l-mid"></div><div class="cm-fount l-mid"></div>' +
       '<div class="cm-world l-mid">' + bds + '</div><div class="cm-ff l-mid"></div>' +
       '<div class="cm-fogw l-fog"><div class="fogstrip"><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""></div>' +
@@ -258,14 +293,14 @@
   }
   /* in-place update so building animations keep running (no DOM rebuild) */
   function campusPatch(stage) {
-    var all = store.projects, c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
+    var all = rankedItems().map(function (x) { return x.card; }), camp = campusProjects(), c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
     $('.cm-chips').innerHTML = chipsHTML();
     $('.cm-r .pills').innerHTML = pillsHTML(c);
     $('.cm-foot').innerHTML = syncPill();
     var u = $('.cm-usage'), t = document.createElement('div'); t.innerHTML = usageStrip('cm-usage'); u.parentNode.replaceChild(t.firstChild, u);
     $('.cm-grid').innerHTML = all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>';
-    var ar = stage.parentNode.querySelector('.annex-row'); if (ar) ar.innerHTML = all.slice(SPOTS.length).map(tileHTML).join('');
-    all.slice(0, SPOTS.length).forEach(function (p) {
+    var ar = stage.parentNode.querySelector('.annex-row'); if (ar) ar.innerHTML = camp.slice(SPOTS.length).map(tileHTML).join('');
+    camp.slice(0, SPOTS.length).forEach(function (p) {
       var el = stage.querySelector('.bd[data-open="' + p.id + '"]'); if (!el) return;
       var d = disp(p), n = openCount(p.id);
       if (CCCampus.setState(el, d.status)) {
@@ -284,14 +319,14 @@
   function isPhone() { return !!(window.matchMedia && matchMedia('(max-width:800px)').matches); }
   function c3dList() {
     var now = Date.now();
-    return store.projects.map(function (p) {
+    return campusProjects().map(function (p) {
       var d = disp(p), since = d.beat ? CCMap.beatTime(d.beat) : (Number(p.idle_since) || Number(p.updated_at) || now);
-      return { id: p.id, name: p.name, short: shortOf(p), platform: p.platform, status: d.status, open: openCount(p.id), dim: dimmed(p), dark: d.status === 'idle' && now - since > 864e5 };
+      return { id: p.id, bi: store.projects.indexOf(p), name: p.name, short: shortOf(p), platform: p.platform, status: d.status, open: openCount(p.id), dim: dimmed(p), dark: d.status === 'idle' && now - since > 864e5 };
     });
   }
   function campus3dHTML() {
-    var all = store.projects, c = counts(all);
-    return '<div class="cm c3"><div class="cm-stage" data-struct="' + esc(campusStruct()) + '">' +
+    var all = rankedItems().map(function (x) { return x.card; }), c = counts(all);
+    return '<div class="cm c3"><div class="cm-stage" data-struct="' + esc(campusStruct(true)) + '" data-set="' + esc(campusSet()) + '">' +
       '<div class="cm-cam"><div class="c3-host"></div></div>' +
       '<header class="cm-top"><div class="cm-l"><div class="brand"><h1>Command Campus</h1></div><div class="cm-chips">' + chipsHTML() + '</div></div>' +
       '<div class="cm-r"><div class="pills">' + pillsHTML(c) + '</div><div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '<button class="btn ghost" data-settings title="Settings">⚙<span class="lbl"> Settings</span></button></div></div></header>' +
@@ -314,7 +349,7 @@
     }, function () { stage.parentNode.classList.add('c3-fail'); });
   }
   function campus3dPatch(stage) {
-    var all = store.projects, c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
+    var all = rankedItems().map(function (x) { return x.card; }), c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
     $('.cm-chips').innerHTML = chipsHTML(); $('.cm-r .pills').innerHTML = pillsHTML(c); $('.cm-foot').innerHTML = syncPill();
     var u = $('.cm-usage'), t = document.createElement('div'); t.innerHTML = usageStrip('cm-usage'); u.parentNode.replaceChild(t.firstChild, u);
     $('.cm-grid').innerHTML = all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>';
@@ -383,10 +418,17 @@
     var campusWide = isCampus && !isPhone();
     if (isCampus && (!p || campusWide)) {
       var stg = $app.querySelector('.cm-stage'), is3 = th0 === 'campus3d';
-      if (stg && stg.dataset.struct === campusStruct() && !!stg.parentNode.classList.contains('c3') === is3) { if (is3) campus3dPatch(stg); else campusPatch(stg); }
+      var sameMode = !!(stg && stg.parentNode.classList.contains('c3') === is3);
+      if (stg && sameMode && stg.dataset.struct === campusStruct(is3)) { if (is3) campus3dPatch(stg); else campusPatch(stg); }
+      else if (stg && sameMode && !is3 && !swapNow && stg.dataset.set === campusSet()) {
+        // 2D map: same cards, new ranking. Fade the old arrangement out, then rebuild with the new lots fading in.
+        if (!swapT) { stg.classList.add('cm-swapout'); swapT = setTimeout(function () { swapT = null; swapNow = true; render(true); swapNow = false; var st = $app.querySelector('.cm-stage'); if (st) st.classList.remove('cm-swapout'); }, 450); }
+        campusPatch(stg);
+      }
       else {
         CCCampus.unmount(); if (window.CC3D) window.CC3D.unmount();
         $app.className = 'view-campus t-' + th0; $app.innerHTML = is3 ? campus3dHTML() : campusHTML();
+        if (swapNow) { $app.classList.add('cm-swapin'); setTimeout(function () { $app.classList.remove('cm-swapin'); }, 1200); }
         if (is3) c3dMount($app.querySelector('.cm-stage')); else CCCampus.mount($app.querySelector('.cm-stage'));
       }
       campusThread(p, force, atBottom, prevTop);
@@ -494,6 +536,7 @@
     var c = store.getConfig();
     var thm = '<h2>Settings</h2><h3 class="sethead">Theme</h3><p class="hint">Saved on this device only. Your data is the same in every theme.</p><div class="themes">' +
       TORDER.map(function (k) { return '<button type="button" class="thm-opt' + (theme() === k ? ' on' : '') + '" data-theme-set="' + k + '"><img src="assets/theme_' + k + '.jpg" alt=""><span>' + THEMES[k] + '</span></button>'; }).join('') + '</div><h3 class="sethead">Sync</h3>';
+    thm += '<h3 class="sethead">Auto status</h3><p class="hint">Cards on Auto follow the heartbeats your agents send, so you do not have to tap anything. Working fades to Idle after 45 minutes with no heartbeat; Needs you stays lit until the next one. Manual cards stay as you set them.</p><div class="actions"><button type="button" class="btn" data-allauto>Set every card to Auto</button><span id="automsg" class="hint"></span></div>';
     $modal.innerHTML = '<div class="sheet">' + thm + '<p class="hint">Without these, notes stay on this device only. To share between PC, laptop and phone, paste your Supabase Project URL and anon key, or import the keys file from your connect pack.</p>' +
       '<form id="setform"><label>Supabase URL<input name="url" placeholder="https://xxxx.supabase.co" value="' + esc(c.url) + '"></label>' +
       '<label>Supabase anon key<input name="key" placeholder="eyJ..." value="' + esc(c.key) + '"></label>' +
@@ -569,6 +612,11 @@
       [].forEach.call($modal.querySelectorAll('[data-theme-set]'), function (b) { b.classList.toggle('on', b.dataset.themeSet === theme()); });
       return;
     }
+    if (t.closest('[data-allauto]')) {
+      var n0 = 0; store.projects.slice().forEach(function (pp) { if (pp.status_mode !== 'auto') { var q = Object.assign({}, pp); q.status_mode = 'auto'; if (!q.heartbeat_minutes || q.heartbeat_minutes === 10) q.heartbeat_minutes = 45; store.saveProject(q); n0++; } });
+      var am = document.getElementById('automsg'); if (am) am.textContent = n0 ? 'Done. ' + n0 + ' card' + (n0 === 1 ? '' : 's') + ' switched to Auto.' : 'Every card is already on Auto.'; return;
+    }
+    if (t.closest('[data-older]')) { olderOpen = !olderOpen; return render(true); }
     if (t.closest('[data-usage-open]')) return usageModal();
     if ((el = t.closest('[data-auto]'))) { e.stopPropagation(); return toggleAuto(el.dataset.auto); }
     if ((el = t.closest('[data-connect]'))) { e.stopPropagation(); return connectModal(el.dataset.connect); }

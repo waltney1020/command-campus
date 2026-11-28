@@ -16,6 +16,7 @@
     if (meta) {
       if (p.short_name == null && meta.short_name) p.short_name = meta.short_name;
       if (p.idle_since == null && meta.idle_since != null) p.idle_since = meta.idle_since;
+      if (p.activity_at == null && meta.activity_at != null) p.activity_at = meta.activity_at;
     }
     return p;
   }
@@ -24,6 +25,7 @@
     var meta = { name: META, status: 'idle' }, has = false;
     if (p.short_name) { meta.short_name = String(p.short_name); has = true; }
     if (p.idle_since != null) { meta.idle_since = p.idle_since; has = true; }
+    if (p.activity_at != null) { meta.activity_at = p.activity_at; has = true; }
     if (has) agents = agents.concat([meta]);
     // Only known table columns — extra fields would 400 on PostgREST without a migration.
     return { id: p.id, name: p.name, platform: p.platform, status: p.status, avatar: p.avatar,
@@ -224,6 +226,9 @@
         if (p.heartbeat_minutes == null) p.heartbeat_minutes = 10;
         var i = state.projects.findIndex(function (x) { return x.id === p.id; });
         var prev = i < 0 ? null : state.projects[i];
+        // activity_at: when the card last really did something (status change or created). Editing, renaming or switching Auto does not count.
+        if (!prev || prev.status !== p.status) p.activity_at = p.updated_at;
+        else if (p.activity_at == null) p.activity_at = prev.activity_at != null ? prev.activity_at : prev.updated_at;
         // idle_since starts when a card goes idle and is kept across unrelated edits (notes, rename)
         if (p.status === 'idle') {
           if (p.idle_since == null) p.idle_since = (prev && prev.status === 'idle' && prev.idle_since) ? prev.idle_since : p.updated_at;

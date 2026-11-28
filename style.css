@@ -409,3 +409,12 @@ html[data-theme=campus3d] body{background:#050914}
 .c3.c3-fail .cm-cam{display:none}.c3.c3-fail .cm-grid{display:grid}
 .c3-follow .c3-lbl{opacity:0;pointer-events:none}
 .c3 .cm-feed{transition:opacity .3s}.c3:has(.cm-thread:not(.closing)) .cm-feed{opacity:0;pointer-events:none}
+
+/* recency ordering: Older group, 2D campus swap */
+.older{margin:10px 0 4px}
+.older-tog{display:flex;align-items:center;gap:6px;width:100%;margin:8px 0 4px;padding:9px 12px;border-radius:10px;border:1px dashed rgba(160,185,255,.28);background:rgba(255,255,255,.03);color:var(--dim,#9aa7c7);font:600 13px/1.2 inherit;cursor:pointer;text-align:left}
+.older-tog:hover{border-color:rgba(160,185,255,.55);color:#fff}
+.older-grid{opacity:.8}
+.cm-stage.cm-swapout .cm-world{opacity:0;transition:opacity .4s ease}
+.cm-swapin .cm-world{animation:cmswapin .9s ease both}
+@keyframes cmswapin{from{opacity:0}to{opacity:1}}

@@ -46,6 +46,26 @@
       if (out.length > max) out = out.slice(0, max);
       return out.replace(/[-\s]+$/, '');
     },
+    // Recency ranking used by every theme: working, then needs_you, then most recent activity (newest first).
+    // ctx: { now, staleMs, disp(card)->{status}, beatAt(id)->ms, noteAt(id)->ms }
+    // Activity = latest of the card's activity_at (last real status change; falls back to updated_at), newest heartbeat and newest note.
+    // A card idle for more than staleMs (7 days) is "stale" (goes to Older). A "working" card with no activity
+    // for that long is ranked as idle too, so an abandoned manual status can never hold a top spot.
+    rank: function (cards, ctx) {
+      ctx = ctx || {};
+      var now = ctx.now || Date.now(), stale = ctx.staleMs || 7 * 864e5, RS = { working: 0, needs: 1, idle: 2 };
+      var items = (cards || []).map(function (c, i) {
+        var d = ctx.disp ? ctx.disp(c) : { status: c.status };
+        var st = Map.fromHeartbeatStatus(d.status || 'idle');
+        var at = Math.max(Number(c.activity_at != null ? c.activity_at : c.updated_at) || 0, ctx.beatAt ? Number(ctx.beatAt(c.id)) || 0 : 0, ctx.noteAt ? Number(ctx.noteAt(c.id)) || 0 : 0);
+        var old = now - at > stale, eff = (st === 'working' && old) ? 'idle' : st;
+        return { card: c, status: st, eff: eff, at: at, stale: eff === 'idle' && old, i: i };
+      });
+      items.sort(function (a, b) {
+        return (RS[a.eff] - RS[b.eff]) || (b.at - a.at) || ((a.card.sort || 0) - (b.card.sort || 0)) || (a.i - b.i);
+      });
+      return items;
+    },
     latestByCard: function (beats) {
       var m = {};
       (beats || []).forEach(function (b) {
@@ -63,8 +83,9 @@
       var n = Math.max(1, Number(card.heartbeat_minutes) || 10) * 60000;
       if (!lastBeat) return { status: 'idle', source: 'auto', color: 'red', beat: null, stale: true };
       var age = now - beatTime(lastBeat);
-      if (age > n) return { status: 'idle', source: 'auto', color: 'red', beat: lastBeat, stale: true };
       var s = Map.fromHeartbeatStatus(lastBeat.status);
+      // "working" fades to idle when the heartbeats stop; "needs you" stays lit (up to 12h) until a newer beat replaces it
+      if (age > (s === 'needs' ? Math.max(n, 12 * 3600000) : n)) return { status: 'idle', source: 'auto', color: 'red', beat: lastBeat, stale: true };
       return { status: s, source: 'auto', color: COLORS[s], beat: lastBeat, stale: false };
     },
     lights: function (cards, beats, now) {
