@@ -53,14 +53,19 @@
     if (/%\s*$/.test(used)) return Math.min(100, Math.max(0, parseFloat(used) || 0));
     var a = parseFloat(used), b = parseFloat(lim);
     if (!isNaN(a) && !isNaN(b) && b > 0) return Math.min(100, Math.max(0, a / b * 100));
-    if (!isNaN(a) && !lim) return Math.min(100, Math.max(0, a));
-    return 0;
+    return null;
+  }
+  function usageShown(u) {
+    var pct = usagePct(u);
+    if (pct != null) return Math.round(pct) + '%';
+    var used = String(u.used || '').trim();
+    return used || '—';
   }
   function barTone(pct) { return pct >= 90 ? 'hot' : pct >= 70 ? 'warm' : 'ok'; }
 
   /* ---------- board ---------- */
   function usageHTML() {
-    return '<section class="usage-sec"><h2>Usage</h2><p class="hint">Paste the numbers from each platform’s usage page. They are not pulled automatically.</p><div class="usage-grid">' +
+    return '<section class="usage-sec"><h2>Usage</h2><p class="hint">Claude and Codex update from this PC every 15 minutes when the collector is installed. Grok is still pasted by hand.</p><div class="usage-grid">' +
       store.usageList.map(function (u) {
         var pct = usagePct(u), href = u.url || '#';
         return '<article class="ucard" data-usage="' + esc(u.id) + '">' +
@@ -69,7 +74,7 @@
           '<label>Plan <input name="plan" value="' + esc(u.plan) + '" placeholder="Plus, Pro, Max…"></label>' +
           '<div class="row2"><label>Used <input name="used" value="' + esc(u.used) + '" placeholder="40 or 40%"></label>' +
           '<label>Limit <input name="limit" value="' + esc(u.limit) + '" placeholder="100 or credits"></label></div>' +
-          '<div class="bar ' + barTone(pct) + '" title="' + Math.round(pct) + '%"><i style="width:' + pct + '%"></i></div>' +
+          '<div class="bar ' + barTone(pct || 0) + '" title="' + esc(usageShown(u)) + '"><i style="width:' + (pct || 0) + '%"></i></div>' +
           '<label>Resets <input name="reset_date" value="' + esc(u.reset_date) + '" placeholder="e.g. Dec 3 or Friday 5 PM"></label>' +
           '<label>Note <input name="note" value="' + esc(u.note) + '" placeholder="Optional"></label>' +
           '<label>Usage page URL <input name="url" value="' + esc(u.url) + '"></label>' +
@@ -155,8 +160,8 @@
   function usageStrip(cls) {
     return '<button type="button" class="' + cls + '" data-usage-open title="Open usage details">' +
       '<span class="ul">Usage</span>' + store.usageList.map(function (u) {
-        var pct = usagePct(u);
-        return '<span class="ub"><b>' + esc(PLAT[u.platform] || u.platform) + '</b><span class="bar ' + barTone(pct) + '"><i style="width:' + pct + '%"></i></span><em>' + Math.round(pct) + '%</em></span>';
+        var pct = usagePct(u) || 0;
+        return '<span class="ub"><b>' + esc(PLAT[u.platform] || u.platform) + '</b><span class="bar ' + barTone(pct) + '"><i style="width:' + pct + '%"></i></span><em>' + esc(usageShown(u)) + '</em></span>';
       }).join('') + '</button>';
   }
   /* ---------- recency ranking (all themes) ---------- */
@@ -168,12 +173,19 @@
   function matchesFilter(x) { return filter === 'all' || x.platform === filter; }
   /* Campus 2D/3D: lots follow a snapshot of the ranking, refreshed on load, after the first sync, when cards are
      added or removed, and at most every few minutes, so buildings never shuffle constantly. */
+  /* A map of id -> display status. Recency changes among the same statuses do not count. */
+  function statusSig() {
+    return store.projects.map(function (p) { return p.id + ':' + (disp(p).status || 'idle'); }).sort().join('|');
+  }
   function campusProjects(force) {
     var ids = store.projects.map(function (p) { return p.id; }).sort().join('|'), now = Date.now();
     var cap = window.CC_RERANK_MS || RERANK_MS, synced = !!(store.info && store.info.ok);
-    var hold = !!route() && campusSnap && campusSnap.set === ids;      // don't shuffle while a thread is open
-    if (!campusSnap || force || campusSnap.set !== ids || (!hold && (now - campusSnap.t >= cap || (synced && !campusSnap.synced)))) {
-      campusSnap = { set: ids, t: now, synced: synced, order: rankedItems().map(function (x) { return x.card.id; }) };
+    var st = statusSig();
+    var statusChanged = !!(campusSnap && campusSnap.st && campusSnap.st !== st);
+    // Don't shuffle lots while a thread is open, except when a chat starts or finishes work.
+    var hold = !!route() && campusSnap && campusSnap.set === ids && !statusChanged;
+    if (!campusSnap || force || campusSnap.set !== ids || statusChanged || (!hold && (now - campusSnap.t >= cap || (synced && !campusSnap.synced)))) {
+      campusSnap = { set: ids, t: now, synced: synced, st: st, order: rankedItems().map(function (x) { return x.card.id; }) };
     }
     return campusSnap.order.map(function (id) { return store.project(id); }).filter(Boolean);
   }
@@ -490,9 +502,9 @@
   /* ---------- modals ---------- */
   function closeModal() { $modal.classList.add('hidden'); $modal.innerHTML = ''; }
   function editModal(id) {
-    var p = id ? Object.assign({}, store.project(id)) : { id: '', name: '', platform: 'codex', status: 'idle', avatar: 'golden', agents: [], status_mode: 'manual', heartbeat_minutes: 10, short_name: '' };
-    if (p.status_mode == null) p.status_mode = 'manual';
-    if (p.heartbeat_minutes == null) p.heartbeat_minutes = 10;
+    var p = id ? Object.assign({}, store.project(id)) : { id: '', name: '', platform: 'codex', status: 'idle', avatar: 'golden', agents: [], status_mode: 'auto', heartbeat_minutes: 45, short_name: '' };
+    if (p.status_mode == null) p.status_mode = 'auto';
+    if (p.heartbeat_minutes == null) p.heartbeat_minutes = 45;
     var plats = Object.keys(PLAT).map(function (k) { return '<option value="' + k + '"' + (p.platform === k ? ' selected' : '') + '>' + PLAT[k] + '</option>'; }).join('');
     var avs = Object.keys(AVATARS).map(function (k) { return '<button type="button" class="av' + (p.avatar === k ? ' on' : '') + '" data-av="' + k + '"><img src="assets/av_' + k + '.jpg" alt="' + AVATARS[k] + '"></button>'; }).join('');
     var sts = ORDER.map(function (k) { return '<option value="' + k + '"' + (p.status === k ? ' selected' : '') + '>' + STATUS[k] + '</option>'; }).join('');
@@ -644,7 +656,7 @@
         var a = card.querySelector('.openpg'); if (a) a.href = e.target.value || '#';
       }
       var bar = card.querySelector('.bar i'), wrap = card.querySelector('.bar');
-      if (bar) { var u = readUsageCard(card), pct = usagePct(u); bar.style.width = pct + '%'; wrap.className = 'bar ' + barTone(pct); wrap.title = Math.round(pct) + '%'; }
+      if (bar) { var u = readUsageCard(card), pct = usagePct(u) || 0; bar.style.width = pct + '%'; wrap.className = 'bar ' + barTone(pct); wrap.title = usageShown(u); }
       clearTimeout(usageTimer);
       usageTimer = setTimeout(function () { saveUsageCard(card); }, 400);
     }

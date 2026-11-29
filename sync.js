@@ -30,7 +30,7 @@
     // Only known table columns — extra fields would 400 on PostgREST without a migration.
     return { id: p.id, name: p.name, platform: p.platform, status: p.status, avatar: p.avatar,
       agents: agents, sort: p.sort || 0, updated_at: p.updated_at,
-      status_mode: p.status_mode || 'manual', heartbeat_minutes: p.heartbeat_minutes == null ? 10 : p.heartbeat_minutes };
+      status_mode: p.status_mode || 'auto', heartbeat_minutes: p.heartbeat_minutes == null ? 45 : p.heartbeat_minutes };
   }
   var ago = function (m) { return now() - m * 60000; };
   var USAGE_DEFAULTS = [
@@ -49,8 +49,8 @@
     });
     (state.projects || []).forEach(function (p) {
       unpackMeta(p);
-      if (!p.status_mode) p.status_mode = 'manual';
-      if (p.heartbeat_minutes == null || p.heartbeat_minutes === '') p.heartbeat_minutes = 10;
+      if (!p.status_mode) p.status_mode = 'auto';
+      if (p.heartbeat_minutes == null || p.heartbeat_minutes === '') p.heartbeat_minutes = 45;
     });
     if (!state.heartbeats) state.heartbeats = [];
     return state;
@@ -161,8 +161,8 @@
         if (!outbox.length) {
           rp.forEach(function (p) {
             unpackMeta(p);
-            if (!p.status_mode) p.status_mode = 'manual';
-            if (p.heartbeat_minutes == null) p.heartbeat_minutes = 10;
+            if (!p.status_mode) p.status_mode = 'auto';
+            if (p.heartbeat_minutes == null) p.heartbeat_minutes = 45;
           });
           function lww(localArr, remoteArr, requeue) {
             var loc = {};
@@ -222,10 +222,10 @@
       lights: function () { return root.CCMap ? CCMap.lights(this.projects, state.heartbeats || []) : []; },
       saveProject: function (p) {
         p.updated_at = now();
-        if (!p.status_mode) p.status_mode = 'manual';
-        if (p.heartbeat_minutes == null) p.heartbeat_minutes = 10;
         var i = state.projects.findIndex(function (x) { return x.id === p.id; });
         var prev = i < 0 ? null : state.projects[i];
+        if (!p.status_mode) p.status_mode = prev && prev.status_mode ? prev.status_mode : 'auto';
+        if (p.heartbeat_minutes == null) p.heartbeat_minutes = prev && prev.heartbeat_minutes != null ? prev.heartbeat_minutes : 45;
         // activity_at: when the card last really did something (status change or created). Editing, renaming or switching Auto does not count.
         if (!prev || prev.status !== p.status) p.activity_at = p.updated_at;
         else if (p.activity_at == null) p.activity_at = prev.activity_at != null ? prev.activity_at : prev.updated_at;
