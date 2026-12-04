@@ -6,19 +6,25 @@
   var PLAT = { codex: 'Codex', grok: 'Grok', claude: 'Claude' };
   var AVATARS = { golden: 'Golden', polyclone: 'Lavender', james: 'Hoodie', bmo: 'Robot', oplockin: 'Hooded', eng: 'Team', studio: 'Artist', life: 'Helper' };
   var filter = localStorage.getItem('cc_filter') || 'all';
-  var lastSig = '', swapT = null, swapNow = false;
+  var lastSig = '';
   var usageTimer = null;
-  var THEMES = { current: 'Current', clean: 'Clean Pro', campus: 'Campus Map', campus3d: 'Campus 3D' };
-  var TORDER = ['current', 'clean', 'campus', 'campus3d'];
-  var selClean = null;
-  function theme() { var t = null; try { t = localStorage.getItem('cc_theme'); } catch (e) {} return THEMES[t] ? t : 'current'; }
-  function applyTheme() { document.documentElement.setAttribute('data-theme', theme()); }
-  function setTheme(t) { if (!THEMES[t]) t = 'current'; try { localStorage.setItem('cc_theme', t); } catch (e) {} applyTheme(); render(true); }
+  var THEMES = { dark: 'Clean Pro', light: 'Clean Pro Light', current: 'Current' };
+  var TORDER = ['dark', 'light', 'current'];
+  var THEME_NOTE = { dark: 'Dark navy. The default.', light: 'Cream and white.', current: 'Original single-page board.' };
+  var selClean = null, actSt = 'all';
+  function isClean(t) { return t === 'dark' || t === 'light'; }
+  /* Academy (campus, campus3d) is gone. Those saved choices, and the old light 'clean' value, land on dark Clean Pro, the default. */
+  function theme() { var t = null; try { t = localStorage.getItem('cc_theme');
+      /* one-time reset (theme v2): every device lands on dark Clean Pro once; after that its own choice sticks */
+      if (localStorage.getItem('cc_theme_v') !== '2') { localStorage.setItem('cc_theme_v', '2'); t = 'dark'; localStorage.setItem('cc_theme', 'dark'); }
+      else if (t === 'campus' || t === 'campus3d' || t === 'clean') { t = 'dark'; localStorage.setItem('cc_theme', 'dark'); } } catch (e) {}
+    return THEMES[t] ? t : 'dark'; }
+  function applyTheme() { var t = theme(), h = document.documentElement; h.setAttribute('data-theme', t); h.classList.toggle('vc', isClean(t)); }
+  function setTheme(t) { if (!THEMES[t]) t = 'dark'; try { localStorage.setItem('cc_theme', t); } catch (e) {} applyTheme(); render(true); }
   applyTheme();
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function agentsOf(p) { return (store.agentsOf ? store.agentsOf(p) : (p && p.agents) || []).slice(); }
-  function shortOf(p) { return (window.CCMap && CCMap.shortName(p.name, p.short_name, 12)) || (p.short_name || p.name || ''); }
   function rel(ms) {
     if (!ms) return 'never';
     var m = Math.max(0, Math.round((Date.now() - ms) / 60000));
@@ -36,8 +42,11 @@
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   }
   function openCount(id) { return store.notes(id).filter(function (n) { return !n.done; }).length; }
-  function currentId() { return route() || (theme() === 'clean' ? cleanSel() : null); }
-  function route() { var m = location.hash.match(/^#\/p\/(.+)$/); return m ? decodeURIComponent(m[1]) : null; }
+  function currentId() { return route() || (isClean(theme()) ? cleanSel() : null); }
+  function route() { var m = location.hash.match(/^#\/(?:p|board)\/(.+)$/); return m ? decodeURIComponent(m[1]) : null; }
+  var NAV = [['board', 'Board'], ['decisions', 'Decisions'], ['activity', 'Activity'], ['history', 'History'], ['analytics', 'Analytics'], ['settings', 'Settings']];
+  /* hash routes: #/board (and legacy #/p/<card id>), #/decisions, #/activity, #/history, #/analytics, #/settings */
+  function page() { var m = location.hash.match(/^#\/(decisions|activity|history|analytics|settings)(?:\/|$)/); return m ? m[1] : 'board'; }
   function badge(p, cls) { return '<img class="badge ' + (cls || '') + '" src="assets/badge_' + esc(p) + '.png" alt="' + esc(PLAT[p] || p) + '" title="' + esc(PLAT[p] || p) + '">'; }
   function syncPill() {
     var i = store.info, pend = store.pending();
@@ -47,7 +56,7 @@
     return '<span class="sync ok">● Synced across devices' + (pend ? ' (saving…)' : '') + '</span>';
   }
   function disp(p) { return store.display(p); }
-  function themeBtn() { return '<button class="btn ghost thm" data-theme-cycle title="Switch theme">◐ <span>' + esc(THEMES[theme()]) + '</span></button>'; }
+  function themeBtn() { return '<button class="btn ghost thm" data-theme-cycle title="Switch theme (now: ' + esc(THEMES[theme()]) + ')">◐ <span>' + esc(theme() === 'light' ? 'Light' : THEMES[theme()]) + '</span></button>'; }
   function usagePct(u) {
     var used = String(u.used || '').trim(), lim = String(u.limit || '').trim();
     if (/%\s*$/.test(used)) return Math.min(100, Math.max(0, parseFloat(used) || 0));
@@ -165,34 +174,14 @@
       }).join('') + '</button>';
   }
   /* ---------- recency ranking (all themes) ---------- */
-  var STALE_MS = 7 * 864e5, RERANK_MS = 3 * 60 * 1000, campusSnap = null, olderOpen = false;
+  var STALE_MS = 7 * 864e5, olderOpen = false;
   function noteAt(id) { var m = 0; store.notes(id).forEach(function (n) { m = Math.max(m, Number(n.created_at) || 0, Number(n.done_at) || 0); }); return m; }
   function rankedItems() {
     return CCMap.rank(store.projects, { now: Date.now(), staleMs: STALE_MS, disp: disp, noteAt: noteAt, beatAt: function (id) { return CCMap.beatTime(store.latestBeat(id)); } });
   }
   function matchesFilter(x) { return filter === 'all' || x.platform === filter; }
-  /* Campus 2D/3D: lots follow a snapshot of the ranking, refreshed on load, after the first sync, when cards are
-     added or removed, and at most every few minutes, so buildings never shuffle constantly. */
-  /* A map of id -> display status. Recency changes among the same statuses do not count. */
-  function statusSig() {
-    return store.projects.map(function (p) { return p.id + ':' + (disp(p).status || 'idle'); }).sort().join('|');
-  }
-  function campusProjects(force) {
-    var ids = store.projects.map(function (p) { return p.id; }).sort().join('|'), now = Date.now();
-    var cap = window.CC_RERANK_MS || RERANK_MS, synced = !!(store.info && store.info.ok);
-    var st = statusSig();
-    var statusChanged = !!(campusSnap && campusSnap.st && campusSnap.st !== st);
-    // Don't shuffle lots while a thread is open, except when a chat starts or finishes work.
-    var hold = !!route() && campusSnap && campusSnap.set === ids && !statusChanged;
-    if (!campusSnap || force || campusSnap.set !== ids || statusChanged || (!hold && (now - campusSnap.t >= cap || (synced && !campusSnap.synced)))) {
-      campusSnap = { set: ids, t: now, synced: synced, st: st, order: rankedItems().map(function (x) { return x.card.id; }) };
-    }
-    return campusSnap.order.map(function (id) { return store.project(id); }).filter(Boolean);
-  }
   window.CCRank = {
-    live: function () { return rankedItems().map(function (x) { return { id: x.card.id, status: x.status, at: x.at, stale: x.stale }; }); },
-    campus: function () { return campusProjects().map(function (p) { return p.id; }); },
-    force: function () { campusProjects(true); render(true); }
+    live: function () { return rankedItems().map(function (x) { return { id: x.card.id, status: x.status, at: x.at, stale: x.stale }; }); }
   };
   function cleanOrder() {
     var items = rankedItems();
@@ -206,7 +195,7 @@
     var o = cleanOrder();
     return (o.grp[0] || o.rest[0] || o.older[0] || {}).id || null;
   }
-  function cleanHTML() {
+  function boardPage() {
     var all = store.projects, c = counts(all), rid = route();
     if (rid) selClean = rid;
     var sel = cleanSel(), p = sel && store.project(sel);
@@ -239,173 +228,113 @@
         '<form class="composer" id="composer"><textarea id="msg" rows="1" placeholder="Paste agent update…"></textarea>' +
         '<button type="button" class="btn ghost" data-paste>Paste</button><button type="submit" class="btn send">Send</button></form>';
     }
-    return '<header class="cp-top"><div class="brand"><span class="logo">C</span><h1>Command Campus</h1></div>' +
-      '<div class="cp-chips">' + chipsHTML() + '</div><div class="pills">' + pillsHTML(c) + '</div>' +
-      '<div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '<button class="btn ghost" data-settings title="Settings">⚙<span class="lbl"> Settings</span></button></div></header>' +
+    return '<div class="sh-sub"><div class="cp-chips">' + chipsHTML() + '</div></div>' +
       usageStrip('cp-usage') +
-      '<div class="cp' + (rid ? ' open' : '') + '"><aside class="cp-list">' + items + '</aside><section class="cp-main notes">' + thread + '</section></div>' +
-      '<footer class="foot">' + syncPill() + '</footer>';
+      '<div class="cp' + (rid ? ' open' : '') + '"><aside class="cp-list">' + items + '</aside><section class="cp-main notes">' + thread + '</section></div>';
+  }
+  /* ---------- multi-page shell (Clean Pro dark + light) ---------- */
+  var DESK = 'http://127.0.0.1:8765';
+  function ago(ms) { var m = Math.max(1, Math.round((Date.now() - ms) / 60000)); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : Math.floor(m / 1440) + 'd'; }
+  function nodata(title, text) { return '<div class="sh-nodata"><div><b>' + esc(title) + '</b>' + esc(text || 'No live data yet; connects when the feed is added.') + '</div></div>'; }
+  function tile(cls, k, v, s) { return '<div class="sh-tile ' + cls + '"><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; }
+  function phead(t, sub) { return '<div class="sh-phead"><h2>' + t + '</h2><p>' + sub + '</p></div>'; }
+  function cardOf(id) { return store.project(id); }
+  function beatsList() {
+    return (store.heartbeats() || []).map(function (b) { return { card_id: b.card_id, status: CCMap.fromHeartbeatStatus(b.status), message: b.message || '', at: CCMap.beatTime(b) }; })
+      .filter(function (b) { return b.at; }).sort(function (a, b) { return b.at - a.at; });
+  }
+  function waitingCards() {
+    return store.projects.map(function (p) { var d = disp(p); return { p: p, d: d, at: Math.max(CCMap.beatTime(d.beat), Number(p.activity_at != null ? p.activity_at : p.updated_at) || 0) }; })
+      .filter(function (x) { return x.d.status === 'needs'; }).sort(function (a, b) { return a.at - b.at; });
+  }
+  function shellHTML(pg) {
+    var c = counts(store.projects), nw = c.needs;
+    var nav = NAV.map(function (n) { return '<a href="#/' + n[0] + '" class="' + (pg === n[0] ? 'on' : '') + '"' + (pg === n[0] ? ' aria-current="page"' : '') + '>' + n[1] + (n[0] === 'decisions' && nw ? '<span class="nb">' + nw + '</span>' : '') + '</a>'; }).join('');
+    var body = pg === 'decisions' ? decisionsPage() : pg === 'activity' ? activityPage() : pg === 'history' ? historyPage() : pg === 'analytics' ? analyticsPage() : pg === 'settings' ? settingsPage() : boardPage();
+    return '<header class="sh-top"><a class="brand" href="#/board"><span class="logo">C</span><h1>Command Campus</h1></a>' +
+      '<nav class="sh-nav" aria-label="Pages">' + nav + '</nav><div class="pills">' + pillsHTML(c) + '</div>' +
+      '<div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '</div></header>' +
+      (pg === 'board' ? body : '<main class="sh-page">' + body + '</main>') + '<footer class="foot">' + syncPill() + '</footer>';
+  }
+  function decisionsPage() {
+    var w = waitingCards();
+    var rows = w.map(function (x) {
+      return '<div class="sh-row"><img class="av2" src="assets/av_' + esc(x.p.avatar || 'golden') + '.jpg" alt=""><div class="nm"><b>' + esc(x.p.name) + '</b><small><span class="ptag p-' + esc(x.p.platform) + '">' + esc(PLAT[x.p.platform] || x.p.platform) + '</span></small></div>' +
+        '<span class="when">waiting ' + (x.at ? ago(x.at) : 'unknown') + '</span><a href="#/p/' + encodeURIComponent(x.p.id) + '">Open card</a></div>';
+    }).join('');
+    return phead('Decisions', 'What is waiting on you. Campus only shows the count and the age. You approve on the Agent desk, never here.') +
+      '<div class="sh-tiles">' + tile(w.length ? 'a' : '', 'Cards waiting on you', w.length, w.length ? 'oldest ' + ago(w[0].at || Date.now()) : 'nothing needs you right now') + tile('', 'Waiting on the manager', '–', 'no live data yet') + '</div>' +
+      '<section class="sh-panel"><h3>Cards waiting on you</h3><p class="sub">From each card\'s latest heartbeat (status needs_you). Newest status wins, so a card clears itself when its bot reports again.</p>' +
+      (rows || '<div class="sh-nodata"><div><b>Nothing waiting on you.</b>Every card is working or idle.</div></div>') + '</section>' +
+      '<section class="sh-panel"><h3>Approval requests</h3><p class="sub">Individual requests, their risk, who approved (Auto, Manager or you) and how long they have waited.</p>' + nodata('Approval requests') +
+      '<p class="hint" style="margin:10px 0 0">Approve or deny on the Agent desk at <code>' + DESK + '</code> (your computer only). Campus has no approve buttons.</p></section>';
+  }
+  function activityPage() {
+    var all = beatsList(), shown = all.filter(function (b) { return actSt === 'all' || b.status === actSt; }).slice(0, 60);
+    var seg = [['all', 'All'], ['working', 'Working'], ['idle', 'Idle'], ['needs', 'Needs you']].map(function (x) { return '<button class="' + (actSt === x[0] ? 'on' : '') + '" data-actst="' + x[0] + '">' + x[1] + '</button>'; }).join('');
+    var rows = shown.map(function (b) {
+      var p = cardOf(b.card_id), nm = p ? p.name : b.card_id;
+      return '<div class="sh-row"><img class="av2" src="assets/av_' + esc((p && p.avatar) || 'golden') + '.jpg" alt=""><div class="nm"><b>' + esc(nm) + '</b><small>' + esc(b.message || 'heartbeat') + '</small></div>' +
+        '<span class="status sm s-' + b.status + '"><i></i>' + STATUS[b.status] + '</span><span class="when" title="' + esc(new Date(b.at).toLocaleString()) + '">' + rel(b.at) + '</span></div>';
+    }).join('');
+    return phead('Activity', 'Live event stream: every heartbeat your bots send, newest first.') +
+      '<div class="sh-grid2 wide"><section class="sh-panel"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Heartbeats <small style="color:var(--dim);font-weight:500">' + all.length + ' received</small></h3><div class="sh-seg">' + seg + '</div></div>' +
+      (rows || nodata('No heartbeats yet', store.info.mode === 'local' ? 'This device is not synced, so there is no heartbeat feed. Turn sync on in Settings.' : 'No heartbeats in this filter yet. They appear as soon as a bot reports in.')) + '</section>' +
+      '<section class="sh-panel"><h3>Conversation</h3><p class="sub">Who handed what to whom, with the time.</p>' + nodata('Handoffs') + '</section></div>';
+  }
+  function historyPage() {
+    var done = store.allNotes().filter(function (n) { return n.done; }).sort(function (a, b) { return (Number(b.done_at) || Number(b.created_at) || 0) - (Number(a.done_at) || Number(a.created_at) || 0); });
+    var rows = done.slice(0, 100).map(function (n) {
+      var p = cardOf(n.project_id), at = Number(n.done_at) || Number(n.created_at) || 0, t = String(n.text || '');
+      return '<div class="sh-row"><img class="av2" src="assets/av_' + esc((p && p.avatar) || 'golden') + '.jpg" alt=""><div class="nm"><b>' + esc(t.length > 140 ? t.slice(0, 140) + '…' : t) + '</b><small>' + esc(p ? p.name : 'Deleted card') + '</small></div><span class="when">' + esc(at ? clock(at) : '') + '</span></div>';
+    }).join('');
+    return phead('History', 'Finished work. Notes you ticked Done on each card.') +
+      '<div class="sh-tiles">' + tile('g', 'Done notes', done.length, 'all cards') + tile('', 'Finished tasks with approver and cost', '–', 'no live data yet') + '</div>' +
+      '<section class="sh-panel"><h3>Done notes</h3><p class="sub">Newest first' + (done.length > 100 ? ', showing 100 of ' + done.length : '') + '.</p>' + (rows || nodata('No done notes yet', 'Tick Done on a note in any card and it shows up here.')) + '</section>' +
+      '<section class="sh-panel"><h3>Completed tasks</h3><p class="sub">Level, who approved (Auto, Manager or you), time and cost per finished task.</p>' + nodata('Completed tasks') + '</section>';
+  }
+  function barsHTML(items, fmt) {
+    var mx = Math.max.apply(null, items.map(function (i) { return i.v; }).concat([1]));
+    return '<div class="sh-bars">' + items.map(function (i) { return '<div class="br"><b title="' + esc(i.k) + '">' + esc(i.k) + '</b><div class="tr"><i style="width:' + Math.round(i.v / mx * 100) + '%"></i></div><em>' + (fmt ? fmt(i.v) : i.v) + '</em></div>'; }).join('') + '</div>';
+  }
+  function analyticsPage() {
+    var c = counts(store.projects), n = store.projects.length, beats = beatsList(), now = Date.now();
+    var b24 = beats.filter(function (b) { return now - b.at < 864e5; }).length;
+    var days = [], i;
+    for (i = 13; i >= 0; i--) { var d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() - i); days.push({ t: d0.getTime(), v: 0 }); }
+    beats.forEach(function (b) { for (var k = days.length - 1; k >= 0; k--) if (b.at >= days[k].t) { days[k].v++; break; } });
+    var mxd = Math.max.apply(null, days.map(function (d) { return d.v; }).concat([1])), W = 560, H = 170, bw = W / days.length;
+    var svg = '<svg class="sh-chart" viewBox="0 0 ' + W + ' ' + (H + 22) + '" preserveAspectRatio="none" role="img" aria-label="Heartbeats per day, last 14 days">' + days.map(function (d, k) {
+      var h = Math.round(d.v / mxd * (H - 10)); return '<rect x="' + (k * bw + 4) + '" y="' + (H - h) + '" width="' + (bw - 8) + '" height="' + h + '" rx="3" fill="var(--blue)"><title>' + new Date(d.t).toLocaleDateString() + ': ' + d.v + '</title></rect>' + (k % 3 === 0 ? '<text x="' + (k * bw + bw / 2) + '" y="' + (H + 16) + '" text-anchor="middle">' + (new Date(d.t).getMonth() + 1) + '/' + new Date(d.t).getDate() + '</text>' : ''); }).join('') + '</svg>';
+    var byCard = {}; beats.filter(function (b) { return now - b.at < 7 * 864e5; }).forEach(function (b) { byCard[b.card_id] = (byCard[b.card_id] || 0) + 1; });
+    var cardBars = Object.keys(byCard).map(function (k) { var p = cardOf(k); return { k: p ? p.name : k, v: byCard[k] }; }).sort(function (a, b) { return b.v - a.v; }).slice(0, 8);
+    var openN = store.allNotes().filter(function (x) { return !x.done; }).length;
+    var seg = [['working', c.working, 'var(--g)', 'Working'], ['needs', c.needs, 'var(--a)', 'Waiting on you'], ['idle', c.idle, 'var(--r)', 'Idle']];
+    var stack = n ? '<div class="sh-stack">' + seg.map(function (s) { return s[1] ? '<i style="width:' + (s[1] / n * 100) + '%;background:' + s[2] + '" title="' + s[3] + ' ' + s[1] + '"></i>' : ''; }).join('') + '</div><div class="sh-leg">' + seg.map(function (s) { return '<span style="--c:' + s[2] + '">' + s[3] + ' <b>' + s[1] + '</b></span>'; }).join('') + '</div>' : nodata('No cards yet', 'Add a card to see who is working and idle.');
+    var usage = store.usageList.map(function (u) { var p = usagePct(u); return { k: PLAT[u.platform] || u.platform, v: p == null ? 0 : p, raw: usageShown(u), has: p != null }; });
+    return phead('Analytics', 'Real numbers from your cards, heartbeats and usage. Spend and waste show up when their feed is added.') +
+      '<div class="sh-tiles">' + tile('', 'Cards', n, 'on the board') + tile('g', 'Working now', c.working, 'live from heartbeats') + tile('r', 'Idle now', c.idle, 'no recent work') + tile(c.needs ? 'a' : '', 'Waiting on you', c.needs, 'cards') + tile('', 'Heartbeats (24h)', b24, beats.length + ' total received') + tile('', 'Open notes', openN, 'across all cards') + '</div>' +
+      '<div class="sh-grid2"><section class="sh-panel"><h3>Usage</h3><p class="sub">Percent of plan used, as entered or collected on the Board.</p>' +
+      (usage.some(function (u) { return u.has; }) ? barsHTML(usage, function (v) { return Math.round(v) + '%'; }) : nodata('No usage entered yet', 'Add Used and Limit on the Board usage strip, or install the collector.')) + '</section>' +
+      '<section class="sh-panel"><h3>Working vs idle right now</h3><p class="sub">Status of every card.</p>' + stack + '</section></div>' +
+      '<div class="sh-grid2"><section class="sh-panel"><h3>Heartbeats per day</h3><p class="sub">Last 14 days.</p>' + (beats.length ? svg : nodata('No heartbeats yet', 'This fills in as your bots report.')) + '</section>' +
+      '<section class="sh-panel"><h3>Most active cards</h3><p class="sub">Heartbeats in the last 7 days.</p>' + (cardBars.length ? barsHTML(cardBars) : nodata('No heartbeats in the last 7 days', '')) + '</section></div>' +
+      '<div class="sh-grid2"><section class="sh-panel"><h3>Spend and waste</h3><p class="sub">Cost per model, wasted spend, who is using what.</p>' + nodata('Spend and waste') + '</section>' +
+      '<section class="sh-panel"><h3>Idle reasons</h3><p class="sub">Done, waiting on you, blocked, wandered, out of quota.</p>' + nodata('Idle reasons') + '</section></div>';
+  }
+  function settingsPage() {
+    var th = TORDER.map(function (k) { return '<button type="button" class="sh-th' + (theme() === k ? ' on' : '') + '" data-theme-set="' + k + '"><span class="sw sw-' + k + '"></span>' + esc(THEMES[k]) + '<small>' + esc(THEME_NOTE[k]) + '</small></button>'; }).join('');
+    var cfg = store.getConfig();
+    return phead('Settings', 'Saved on this device only. Your data is the same in every theme.') +
+      '<section class="sh-panel"><h3>Theme</h3><p class="sub">Clean Pro is the default. Current is the original single-page board.</p><div class="sh-themes">' + th + '</div></section>' +
+      '<div class="sh-grid2"><section class="sh-panel"><h3>Connect devices</h3><p class="sub">Share cards, notes and usage between your PC, laptop and phone.</p><p>' + syncPill() + '</p>' +
+      '<div class="actions"><button type="button" class="btn" data-settings>' + (cfg.url ? 'Edit connection' : 'Set up sync') + '</button></div></section>' +
+      '<section class="sh-panel"><h3>Auto status</h3><p class="sub">Cards on Auto follow your bots\' heartbeats. Working fades to Idle after the card\'s window with no heartbeat; Needs you stays lit until the next one.</p>' +
+      '<div class="actions"><button type="button" class="btn" data-allauto>Set every card to Auto</button><span id="automsg" class="hint"></span></div></section></div>' +
+      '<section class="sh-panel"><h3>Auto-approve levels</h3><p class="sub">How far each bot may go without asking (light or heavy coding).</p>' +
+      '<div class="sh-nodata"><div><b>Set in the vault, not here.</b>Campus cannot change approvals. Money, trading, deploy and delete always wait for you. Connects when the feed is added.</div></div></section>';
   }
 
-  /* ---------- theme: Campus Map ---------- */
-  var SPOTS = [[37, 35], [52.5, 37], [76, 41], [18, 47], [29, 62], [46, 74], [84, 64], [68, 82]];
-  var BSTAT = { working: 'g', idle: 'r', needs: 'a' };
-  function bIndex(p) {
-    var m = String(p.id).match(/(\d+)$/); if (m) return (+m[1]) % 4;
-    var h = 0, i; for (i = 0; i < p.id.length; i++) h = (h * 31 + p.id.charCodeAt(i)) >>> 0; return h % 4;
-  }
-  function bImg(p, st) { return 'assets/bld_' + 'abcd'.charAt(bIndex(p)) + '_' + BSTAT[st] + '.webp'; }
-  function dimmed(p) { return !(filter === 'all' || p.platform === filter); }
-  function tileHTML(p) {
-    var d = disp(p), n = openCount(p.id);
-    return '<article class="cm-tile s-' + d.status + (dimmed(p) ? ' dim' : '') + '" data-open="' + esc(p.id) + '">' +
-      '<img class="bimg" src="' + bImg(p, d.status) + '" alt="">' +
-      '<div class="tn">' + badge(p.platform, 'tiny') + '<b>' + esc(p.name) + '</b>' + (n ? '<span class="cnt">' + n + '</span>' : '') + '</div>' +
-      '<div class="statrow"><button class="status sm s-' + d.status + '" data-cycle="' + esc(p.id) + '"><i></i>' + STATUS[d.status] + '</button>' +
-      (p.status_mode === 'auto' ? '<span class="auto-tog on">Auto</span>' : '') + '</div></article>';
-  }
-  var feed = [];
-  function bLayers(p, st, di, mir) {
-    var L = function (c) { return '<img class="L L-' + c + (BSTAT[st] === c ? ' on' : '') + '" src="assets/bld_' + di + '_' + c + '.webp" alt="" draggable="false">'; };
-    return L('r') + L('g') + L('a') + '<span class="sweep" style="-webkit-mask-image:url(assets/bld_' + di + '_g.webp);mask-image:url(assets/bld_' + di + '_g.webp)"></span>';
-  }
-  function campusStruct(is3) {
-    var l = campusProjects().map(function (p) { return [p.id, p.name, p.platform]; });
-    if (is3) l.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });   // 3D re-slots buildings in place, so order is not structural
-    return JSON.stringify(l);
-  }
-  function campusSet() { return store.projects.map(function (p) { return p.id + '|' + p.name + '|' + p.platform; }).sort().join('\n'); }
-  function bdHTML(p, i) {
-    var d = disp(p), n = openCount(p.id), sp = SPOTS[i], di = 'abcd'.charAt(bIndex(p)), mir = sp[0] < 48;
-    return '<div class="bd b-' + di + (mir ? ' mir' : '') + ' s-' + d.status + (dimmed(p) ? ' dim' : '') + '" data-open="' + esc(p.id) + '" data-st="' + d.status + '" data-d="' + di + '" data-x="' + sp[0] + '" data-y="' + sp[1] + '" style="left:' + sp[0] + '%;top:' + sp[1] + '%;z-index:' + Math.round(sp[1] * 10) + '" title="' + esc(p.name) + ' · ' + STATUS[d.status] + '">' +
-      '<span class="glow"></span><div class="bd-sq"><div class="bd-mir">' + bLayers(p, d.status, di, mir) + '</div>' +
-      CCCampusFX.smokeHTML(di, mir) + '<span class="door" style="left:' + (mir ? 78 : 22) + '%;top:96%"><img src="assets/fx_flare_w.webp" alt="" draggable="false"></span>' +
-      '<img class="ring" src="assets/fx_flare_' + BSTAT[d.status] + '.webp" alt="" draggable="false"></div>' +
-      '<div class="bl">' + badge(p.platform, 'tiny') + '<b>' + esc(p.name) + '</b>' +
-      '<button class="bdot s-' + d.status + '" data-cycle="' + esc(p.id) + '" title="' + STATUS[d.status] + ' (tap to change)"><i></i></button>' +
-      '<span class="cnt" title="Open notes"' + (n ? '' : ' hidden') + '>' + n + '</span></div></div>';
-  }
-  window.CCFeedReset = function () { feed = []; var fe = document.querySelector('.cm-feed'); if (fe) fe.innerHTML = ''; };
-  function feedHTML() { return feed.slice(0, 4).map(function (f) { return '<div class="fi"><i class="fd s-' + f.st + '"></i><b>' + esc(f.name) + '</b> ' + esc(f.text) + '</div>'; }).join(''); }
-  function campusHTML() {
-    var all = rankedItems().map(function (x) { return x.card; }), c = counts(all), camp = campusProjects();
-    var onMap = camp.slice(0, SPOTS.length), extra = camp.slice(SPOTS.length);
-    var bds = onMap.map(bdHTML).join('');
-    return '<div class="cm"><div class="cm-stage" data-struct="' + esc(campusStruct(false)) + '" data-set="' + esc(campusSet()) + '">' +
-      '<div class="cm-cam"><img class="cm-bgimg l-bg" src="assets/campus_bg.jpg" alt="" draggable="false"><div class="cm-lamps l-mid"></div><div class="cm-fount l-mid"></div>' +
-      '<div class="cm-world l-mid">' + bds + '</div><div class="cm-ff l-mid"></div>' +
-      '<div class="cm-fogw l-fog"><div class="fogstrip"><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""></div>' +
-      '<div class="fogstrip f2"><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""><img src="assets/fx_fog.webp" alt=""></div></div></div>' +
-      '<header class="cm-top"><div class="cm-l"><div class="brand"><h1>Command Campus</h1></div><div class="cm-chips">' + chipsHTML() + '</div></div>' +
-      '<div class="cm-r"><div class="pills">' + pillsHTML(c) + '</div><div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '<button class="btn ghost" data-settings title="Settings">⚙<span class="lbl"> Settings</span></button></div></div></header>' +
-      usageStrip('cm-usage') + '<div class="cm-feed">' + feedHTML() + '</div>' +
-      '<main class="cm-grid">' + (all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>') + '</main>' +
-      '<footer class="cm-foot">' + syncPill() + '</footer></div>' +
-      (extra.length ? '<section class="cm-annex"><h3>Annex · ' + extra.length + ' more</h3><div class="annex-row">' + extra.map(tileHTML).join('') + '</div></section>' : '') + '</div>';
-  }
-  /* in-place update so building animations keep running (no DOM rebuild) */
-  function campusPatch(stage) {
-    var all = rankedItems().map(function (x) { return x.card; }), camp = campusProjects(), c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
-    $('.cm-chips').innerHTML = chipsHTML();
-    $('.cm-r .pills').innerHTML = pillsHTML(c);
-    $('.cm-foot').innerHTML = syncPill();
-    var u = $('.cm-usage'), t = document.createElement('div'); t.innerHTML = usageStrip('cm-usage'); u.parentNode.replaceChild(t.firstChild, u);
-    $('.cm-grid').innerHTML = all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>';
-    var ar = stage.parentNode.querySelector('.annex-row'); if (ar) ar.innerHTML = camp.slice(SPOTS.length).map(tileHTML).join('');
-    camp.slice(0, SPOTS.length).forEach(function (p) {
-      var el = stage.querySelector('.bd[data-open="' + p.id + '"]'); if (!el) return;
-      var d = disp(p), n = openCount(p.id);
-      if (CCCampus.setState(el, d.status)) {
-        feed.unshift({ st: d.status, name: p.name, text: '→ ' + STATUS[d.status] + (d.source === 'auto' ? ' · heartbeat' : ' · manual'), t: Date.now() });
-        feed = feed.slice(0, 6); var fe = stage.querySelector('.cm-feed'); if (fe) fe.innerHTML = feedHTML();
-        el.title = p.name + ' · ' + STATUS[d.status];
-        var dot = el.querySelector('.bdot'); dot.className = 'bdot s-' + d.status; dot.title = STATUS[d.status] + ' (tap to change)';
-      }
-      el.classList.toggle('dim', dimmed(p));
-      var cn = el.querySelector('.bl .cnt'); cn.textContent = n; cn.hidden = !n;
-    });
-  }
-  /* ---------- theme: Campus 3D (three.js; phones fall back to the 2D building tiles) ---------- */
-  var c3dPromise = null, c3dPrev = {};
-  function c3d() { return window.CC3D && window.CC3D.ready ? window.CC3D : null; }
-  function isPhone() { return !!(window.matchMedia && matchMedia('(max-width:800px)').matches); }
-  function c3dList() {
-    var now = Date.now();
-    return campusProjects().map(function (p) {
-      var d = disp(p), since = d.beat ? CCMap.beatTime(d.beat) : (Number(p.idle_since) || Number(p.updated_at) || now);
-      return { id: p.id, bi: store.projects.indexOf(p), name: p.name, short: shortOf(p), platform: p.platform, status: d.status, open: openCount(p.id), dim: dimmed(p), dark: d.status === 'idle' && now - since > 864e5 };
-    });
-  }
-  function campus3dHTML() {
-    var all = rankedItems().map(function (x) { return x.card; }), c = counts(all);
-    return '<div class="cm c3"><div class="cm-stage" data-struct="' + esc(campusStruct(true)) + '" data-set="' + esc(campusSet()) + '">' +
-      '<div class="cm-cam"><div class="c3-host"></div></div>' +
-      '<header class="cm-top"><div class="cm-l"><div class="brand"><h1>Command Campus</h1></div><div class="cm-chips">' + chipsHTML() + '</div></div>' +
-      '<div class="cm-r"><div class="pills">' + pillsHTML(c) + '</div><div class="tools"><button class="btn" data-add>+ Add</button>' + themeBtn() + '<button class="btn ghost" data-settings title="Settings">⚙<span class="lbl"> Settings</span></button></div></div></header>' +
-      usageStrip('cm-usage') + '<div class="cm-feed">' + feedHTML() + '</div>' +
-      '<main class="cm-grid">' + (all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>') + '</main>' +
-      '<footer class="cm-foot">' + syncPill() + '</footer></div></div>';
-  }
-  function c3dMount(stage, focusId) {
-    if (isPhone()) return;
-    var host = stage.querySelector('.c3-host');
-    c3dPromise = c3dPromise || import('./campus3d.js');
-    c3dPromise.then(function (m) {
-      var E = m.default; if (!host.isConnected) return;
-      E.onPick = function (id) { location.hash = '#/p/' + encodeURIComponent(id); };
-      var list = c3dList(); c3dPrev = {}; list.forEach(function (x) { c3dPrev[x.id] = x.status; });
-      E.mount(host, list, { manual: !!window.CC3D_MANUAL }).then(function (ok) {
-        if (!ok) { stage.parentNode.classList.add('c3-fail'); return; }
-        var id = route(); if (id) E.focusProject(id);
-      });
-    }, function () { stage.parentNode.classList.add('c3-fail'); });
-  }
-  function campus3dPatch(stage) {
-    var all = rankedItems().map(function (x) { return x.card; }), c = counts(all), $ = function (s) { return stage.parentNode.querySelector(s); };
-    $('.cm-chips').innerHTML = chipsHTML(); $('.cm-r .pills').innerHTML = pillsHTML(c); $('.cm-foot').innerHTML = syncPill();
-    var u = $('.cm-usage'), t = document.createElement('div'); t.innerHTML = usageStrip('cm-usage'); u.parentNode.replaceChild(t.firstChild, u);
-    $('.cm-grid').innerHTML = all.map(tileHTML).join('') || '<p class="empty">No cards. Tap + Add.</p>';
-    var list = c3dList(), E = c3d();
-    list.forEach(function (x) {
-      if (c3dPrev[x.id] && c3dPrev[x.id] !== x.status) {
-        var p = store.project(x.id), d = disp(p);
-        feed.unshift({ st: x.status, name: x.name, text: '→ ' + STATUS[x.status] + (d.source === 'auto' ? ' · heartbeat' : ' · manual'), t: Date.now() });
-      }
-      c3dPrev[x.id] = x.status;
-    });
-    feed = feed.slice(0, 6); var fe = stage.querySelector('.cm-feed'); if (fe) fe.innerHTML = feedHTML();
-    if (E) E.sync(list);
-  }
-  function campusThread(p, force, atBottom, prevTop) {
-    var host = $app.querySelector('.cm'), sh = host && host.querySelector('.cm-thread');
-    if (!host) return;
-    if (!p) {
-      if (sh && !sh.classList.contains('closing')) { sh.classList.add('closing'); setTimeout(function () { if (sh.parentNode) sh.remove(); }, 320); }
-      if (sh) { if (theme() === 'campus3d') { if (c3d()) c3d().focusProject(null); } else CCCampus.focus(null); }
-      return;
-    }
-    var d = disp(p);
-    var head = '<button class="ct-x" data-back title="Back to campus (Esc)">‹</button><img class="ct-av" src="assets/av_' + esc(p.avatar) + '.jpg" alt="">' +
-      '<div class="ct-who"><b>' + esc(p.name) + '</b><span>' + esc(PLAT[p.platform] || p.platform) + ' · ' + openCount(p.id) + ' open</span></div>' +
-      '<button class="status sm s-' + d.status + '" data-cycle="' + esc(p.id) + '"><i></i>' + STATUS[d.status] + '</button>' +
-      '<button class="auto-tog' + (p.status_mode === 'auto' ? ' on' : '') + '" data-auto="' + esc(p.id) + '">' + (p.status_mode === 'auto' ? 'Auto' : 'Manual') + '</button>';
-    var fresh = !sh || sh.dataset.id !== p.id || sh.classList.contains('closing');
-    if (fresh) {
-      if (sh) sh.remove();
-      sh = document.createElement('aside'); sh.className = 'cm-thread'; sh.dataset.id = p.id;
-      sh.innerHTML = '<div class="ct-phone"><header class="ct-head"></header><div class="thread" id="thread"></div>' +
-        '<form class="composer" id="composer"><textarea id="msg" rows="1" placeholder="Paste agent update…"></textarea>' +
-        '<button type="button" class="btn ghost" data-paste>Paste</button><button type="submit" class="btn send">Send</button></form></div>';
-      host.appendChild(sh);
-      if (theme() === 'campus3d') { if (c3d()) c3d().focusProject(p.id); }
-      else { var el = host.querySelector('.bd[data-open="' + p.id + '"]'); if (el) CCCampus.focus([parseFloat(el.dataset.x), parseFloat(el.dataset.y) - 9], 1.85, 0.33); }
-    }
-    sh.querySelector('.ct-head').innerHTML = head;
-    var t = sh.querySelector('#thread'), html = threadHTML(p);
-    if (t.innerHTML !== html) t.innerHTML = html;
-    if (fresh || force || atBottom) t.scrollTop = t.scrollHeight; else t.scrollTop = prevTop;
-    if (fresh) { var m = sh.querySelector('#msg'); setTimeout(function () { m.focus({ preventScroll: true }); }, 450); }
-  }
   function usageModal() {
     $modal.innerHTML = '<div class="sheet wide">' + usageHTML() + '<div class="actions"><span class="grow"></span><button type="button" class="btn send" data-cancel>Close</button></div></div>';
     $modal.classList.remove('hidden');
@@ -417,40 +346,17 @@
     var ae = document.activeElement;
     if (!force && ae && ae.closest && ae.closest('.ucard, .sheet')) return;
     var id = route(), p = id && store.project(id);
-    var th0 = theme(); var sig = JSON.stringify([th0, selClean, id, filter, store.projects, id ? store.notes(id) : 0, store.usageList, store.heartbeats(), store.info.mode, store.info.ok, store.pending(),
+    var th0 = theme(), pg0 = page(); var sig = JSON.stringify([th0, pg0, actSt, selClean, id, filter, store.projects, id ? store.notes(id) : 0, store.usageList, store.heartbeats(), store.info.mode, store.info.ok, store.pending(),
       store.projects.map(function (x) { return disp(x); })]);
     sig += Math.floor(Date.now() / 60000);
     if (!force && sig === lastSig) return; lastSig = sig;
     var keep = document.getElementById('msg'), draft = keep ? keep.value : '', hadFocus = keep && ae === keep;
     var th = document.getElementById('thread'), atBottom = !th || th.scrollHeight - th.scrollTop - th.clientHeight < 80;
     var prevTop = th ? th.scrollTop : 0;
-    if (id && !p) { location.hash = '#/'; return; }
-    // Campus (desktop): a project's notes open as a phone-style thread over the live scene, camera flies to its building
-    var isCampus = th0 === 'campus' || th0 === 'campus3d';
-    var campusWide = isCampus && !isPhone();
-    if (isCampus && (!p || campusWide)) {
-      var stg = $app.querySelector('.cm-stage'), is3 = th0 === 'campus3d';
-      var sameMode = !!(stg && stg.parentNode.classList.contains('c3') === is3);
-      if (stg && sameMode && stg.dataset.struct === campusStruct(is3)) { if (is3) campus3dPatch(stg); else campusPatch(stg); }
-      else if (stg && sameMode && !is3 && !swapNow && stg.dataset.set === campusSet()) {
-        // 2D map: same cards, new ranking. Fade the old arrangement out, then rebuild with the new lots fading in.
-        if (!swapT) { stg.classList.add('cm-swapout'); swapT = setTimeout(function () { swapT = null; swapNow = true; render(true); swapNow = false; var st = $app.querySelector('.cm-stage'); if (st) st.classList.remove('cm-swapout'); }, 450); }
-        campusPatch(stg);
-      }
-      else {
-        CCCampus.unmount(); if (window.CC3D) window.CC3D.unmount();
-        $app.className = 'view-campus t-' + th0; $app.innerHTML = is3 ? campus3dHTML() : campusHTML();
-        if (swapNow) { $app.classList.add('cm-swapin'); setTimeout(function () { $app.classList.remove('cm-swapin'); }, 1200); }
-        if (is3) c3dMount($app.querySelector('.cm-stage')); else CCCampus.mount($app.querySelector('.cm-stage'));
-      }
-      campusThread(p, force, atBottom, prevTop);
-      return;
-    }
-    CCCampus.unmount(); if (window.CC3D) window.CC3D.unmount();
-    var hasThread = !!p || th0 === 'clean';
-    $app.className = (th0 === 'clean' ? 'view-clean' : p ? 'view-detail' : th0 === 'campus' ? 'view-campus' : 'view-board') + (th0 === 'clean' && id ? ' cl-open' : '') + ' t-' + th0;
-    $app.innerHTML = th0 === 'clean' ? cleanHTML() : p ? detailHTML(p) : th0 === 'campus' ? campusHTML() : boardHTML();
-    if (th0 === 'campus' && !p) CCCampus.mount($app.querySelector('.cm-stage'));
+    if (id && !p) { location.hash = '#/board'; return; }
+    var cl = isClean(th0), hasThread = !!p || (cl && pg0 === 'board');
+    $app.className = (cl ? 'view-clean pg-' + pg0 : p ? 'view-detail' : 'view-board') + (cl && pg0 === 'board' && id ? ' cl-open' : '') + ' t-' + th0;
+    $app.innerHTML = cl ? shellHTML(pg0) : p ? detailHTML(p) : boardHTML();
     if (hasThread) {
       var m = document.getElementById('msg'); if (m) { m.value = draft; autosize(m); if (hadFocus) m.focus(); }
       var t = document.getElementById('thread');
@@ -510,7 +416,6 @@
     var sts = ORDER.map(function (k) { return '<option value="' + k + '"' + (p.status === k ? ' selected' : '') + '>' + STATUS[k] + '</option>'; }).join('');
     $modal.innerHTML = '<div class="sheet"><h2>' + (id ? 'Edit card' : 'Add card') + '</h2><form id="editform">' +
       '<label>Name<input name="name" required maxlength="60" value="' + esc(p.name) + '"></label>' +
-      '<label>Map name <span class="hint-inline">(optional, up to 12 characters on the 3D campus)</span><input name="short_name" maxlength="12" value="' + esc(p.short_name || '') + '" placeholder="" autocomplete="off"><span class="short-hint hint"></span></label>' +
       '<div class="row2"><label>Platform<select name="platform">' + plats + '</select></label><label>Status<select name="status">' + sts + '</select></label></div>' +
       '<label class="chk"><input type="checkbox" name="auto"' + (p.status_mode === 'auto' ? ' checked' : '') + '> Auto status from heartbeats</label>' +
       '<label>Idle after (minutes)<input name="heartbeat_minutes" type="number" min="1" max="1440" value="' + esc(p.heartbeat_minutes || 10) + '"></label>' +
@@ -520,11 +425,6 @@
       '<span class="grow"></span><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn send">Save</button></div></form></div>';
     $modal.classList.remove('hidden');
     $modal.querySelector('[name=name]').focus();
-    (function bindShort() {
-      var f = document.getElementById('editform'), hint = f.querySelector('.short-hint');
-      function upd() { var auto = shortOf({ name: f.name.value, short_name: '' }); f.short_name.placeholder = auto ? 'Auto: ' + auto : 'Auto from the name'; hint.textContent = f.short_name.value.trim() ? 'On the map: ' + shortOf({ name: f.name.value, short_name: f.short_name.value }) : (auto ? 'On the map: ' + auto : ''); }
-      f.name.addEventListener('input', upd); f.short_name.addEventListener('input', upd); upd();
-    })();
     $modal.onclick = function (e) {
       var t = e.target;
       if (t === $modal || t.closest('[data-cancel]')) return closeModal();
@@ -536,7 +436,7 @@
     document.getElementById('editform').onsubmit = function (e) {
       e.preventDefault(); var f = e.target, old = agentsOf(p);
       var names = f.agents.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-      p.name = f.name.value.trim(); p.short_name = (f.short_name.value || '').trim().slice(0, 12); p.platform = f.platform.value; p.status = f.status.value; p.avatar = f.avatar.value;
+      p.name = f.name.value.trim(); p.platform = f.platform.value; p.status = f.status.value; p.avatar = f.avatar.value;
       p.status_mode = f.auto.checked ? 'auto' : 'manual';
       p.heartbeat_minutes = Math.max(1, parseInt(f.heartbeat_minutes.value, 10) || 10);
       p.agents = names.map(function (n) { var o = old.filter(function (a) { return a.name === n; })[0]; return o || { name: n, status: 'idle' }; });
@@ -547,7 +447,7 @@
   function settingsModal() {
     var c = store.getConfig();
     var thm = '<h2>Settings</h2><h3 class="sethead">Theme</h3><p class="hint">Saved on this device only. Your data is the same in every theme.</p><div class="themes">' +
-      TORDER.map(function (k) { return '<button type="button" class="thm-opt' + (theme() === k ? ' on' : '') + '" data-theme-set="' + k + '"><img src="assets/theme_' + k + '.jpg" alt=""><span>' + THEMES[k] + '</span></button>'; }).join('') + '</div><h3 class="sethead">Sync</h3>';
+      TORDER.map(function (k) { return '<button type="button" class="thm-opt' + (theme() === k ? ' on' : '') + '" data-theme-set="' + k + '"><span class="sw sw-' + k + '" style="display:block;height:44px;border-radius:8px;margin-bottom:6px"></span><span>' + THEMES[k] + '</span></button>'; }).join('') + '</div><h3 class="sethead">Sync</h3>';
     thm += '<h3 class="sethead">Auto status</h3><p class="hint">Cards on Auto follow the heartbeats your agents send, so you do not have to tap anything. Working fades to Idle after 45 minutes with no heartbeat; Needs you stays lit until the next one. Manual cards stay as you set them.</p><div class="actions"><button type="button" class="btn" data-allauto>Set every card to Auto</button><span id="automsg" class="hint"></span></div>';
     $modal.innerHTML = '<div class="sheet">' + thm + '<p class="hint">Without these, notes stay on this device only. To share between PC, laptop and phone, paste your Supabase Project URL and anon key, or import the keys file from your connect pack.</p>' +
       '<form id="setform"><label>Supabase URL<input name="url" placeholder="https://xxxx.supabase.co" value="' + esc(c.url) + '"></label>' +
@@ -628,6 +528,7 @@
       var n0 = 0; store.projects.slice().forEach(function (pp) { if (pp.status_mode !== 'auto') { var q = Object.assign({}, pp); q.status_mode = 'auto'; if (!q.heartbeat_minutes || q.heartbeat_minutes === 10) q.heartbeat_minutes = 45; store.saveProject(q); n0++; } });
       var am = document.getElementById('automsg'); if (am) am.textContent = n0 ? 'Done. ' + n0 + ' card' + (n0 === 1 ? '' : 's') + ' switched to Auto.' : 'Every card is already on Auto.'; return;
     }
+    if ((el = t.closest('[data-actst]'))) { actSt = el.dataset.actst; return render(true); }
     if (t.closest('[data-older]')) { olderOpen = !olderOpen; return render(true); }
     if (t.closest('[data-usage-open]')) return usageModal();
     if ((el = t.closest('[data-auto]'))) { e.stopPropagation(); return toggleAuto(el.dataset.auto); }
@@ -637,7 +538,7 @@
     if ((el = t.closest('[data-filter]'))) { filter = el.dataset.filter; localStorage.setItem('cc_filter', filter); return render(true); }
     if (t.closest('[data-add]')) return editModal(null);
     if (t.closest('[data-settings]')) return settingsModal();
-    if (t.closest('[data-back]')) { location.hash = '#/'; return; }
+    if (t.closest('[data-back]')) { location.hash = '#/board'; return; }
     if ((el = t.closest('[data-done]'))) { var n = store.allNotes().filter(function (x) { return x.id === el.dataset.done; })[0]; n = Object.assign({}, n); n.done = !n.done; n.done_at = n.done ? Date.now() : null; store.saveNote(n); return; }
     if ((el = t.closest('[data-delnote]'))) { if (confirm('Delete this message?')) store.deleteNote(el.dataset.delnote); return; }
     if (t.closest('[data-paste]')) {
@@ -669,7 +570,6 @@
   });
   document.addEventListener('submit', function (e) { if (e.target.id === 'composer') { e.preventDefault(); sendNote(); } });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && (theme() === 'campus' || theme() === 'campus3d') && route() && document.querySelector('.cm-thread') && $modal.classList.contains('hidden')) { location.hash = '#/'; return; }
     if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); sendNote(); }
     if (e.key === 'Escape') closeModal();
     if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('cp-item')) location.hash = '#/p/' + encodeURIComponent(e.target.dataset.open);
